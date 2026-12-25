@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>檢查資料</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://wmts.nlsc.gov.tw; connect-src 'self' https://tcgbusfs.blob.core.windows.net; base-uri 'none'; form-action 'self'">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#74c1e3" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#091729" media="(prefers-color-scheme:dark)">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Huninn&family=Noto+Sans+TC:wght@400;500;700&family=Rubik:wght@500&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="plain">
+<main><div class="w">
+  <h1>檢查資料</h1>
+  <p id="lead">按一下就逐項試一次，看哪些資料真的拿得到。捷運倒數和臺鐵會用到 TDX 點數。</p>
+  <div class="btns"><button class="pri" id="go">開始檢查</button><button class="sec" id="copy" hidden>複製結果</button></div>
+  <form id="kf" class="two" hidden><input type="password" id="ki" autocomplete="current-password" placeholder="通行碼" aria-label="通行碼"><button class="pri">用這個</button></form>
+  <p id="msg" role="status"></p>
+  <ol id="out" class="checks"></ol>
+  <div class="btns"><button class="sec" id="route">試找路線（會用點數）</button></div>
+  <ol id="rout" class="checks"></ol>
+  <footer>檢查用的起點是台北車站，終點是市政府站，不會用到你的地點。結果裡沒有金鑰和通行碼。<a href="./">回到通勤建議</a></footer>
+</div></main>
+<script type="module" src="js/check.js"></script>
+</body>
+</html>
