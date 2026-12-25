@@ -7,7 +7,7 @@
 - 網站本體全部在 `public/`，原生 ES module，沒有套件、沒有建置步驟、沒有 `package.json`。
 - `public/_worker.js` 是 Cloudflare Pages 的後端（advanced mode），只處理 `/api/*`。金鑰只在這裡從環境變數讀。
 - 沒有後端或沒有金鑰時，網站照樣能用：公車倒數由瀏覽器直接抓臺北市公開檔，捷運看內建時刻表。少的是捷運倒數、臺鐵班次和「找更多走法」。
-- **目前只有臺北、新北的公車和捷運。** 使用者要在高雄、屏東也能用，這部分還沒做。新程式不要寫死雙北。
+- **目前只有臺北、新北的公車和捷運。** 全台版正在做，資料格式和分工在 `docs/全台分工.md`。新程式不要寫死雙北。
 - 還沒有部署過 Cloudflare。使用者還沒有 Cloudflare 帳號。
 - 沒有後端的版本放在 GitHub Pages：<https://liangyik.github.io/commute/>，來源是 `gh-pages` 分支，內容等於 `main` 的 `public/`。
 
