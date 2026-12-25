@@ -4,10 +4,11 @@ import { Data, CITY, clock, busCandidates } from '../public/js/core.js';
 
 const read = n => JSON.parse(readFileSync(new URL(`../public/data/${n}.json`, import.meta.url), 'utf8'));
 let files;
-export const builtin = () => files ||= { rail: read('rail'), bus: CITY.map(c => read('bus-' + c)) };
+export const builtin = () => files ||= { rail: read('rail'), days: read('days'), bus: CITY.map(c => read('bus-' + c)) };
 export function sample({ rail = true, bus = true } = {}) {
   const D = new Data(), f = builtin();
   if (rail) for (const x of f.rail.items) D.keep(x.q, x.p, x.v, f.rail.at);
+  D.calendar(f.days);
   if (bus) for (const p of f.bus) D.stops(p);
   return D;
 }

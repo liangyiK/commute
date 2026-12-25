@@ -22,10 +22,13 @@ test('啟動時載入內建資料；某個檔載不到，其他照樣可用', as
   let serve = files;
   t.mock.method(globalThis, 'fetch', p => serve(p));
   const D = new Data(); await load(D);
-  assert.ok(D.row('metro-timetable', { sys: 'TRTC' }).keep); assert.ok(D.get('tra-station').length); assert.ok(D.bus.Taipei.routes.length && D.bus.NewTaipei.routes.length);
+  assert.ok(D.row('metro-timetable', { sys: 'TRTC' }).keep); assert.ok(D.get('tra-station').length); assert.ok(D.bus.Taipei.routes.length && D.bus.NewTaipei.routes.length); assert.ok(Object.keys(D.days.off).length > 10);
   serve = async p => String(p).includes('rail') ? new Response('', { status: 404 }) : files(p);
   const E = new Data(); await load(E);
   assert.equal(E.row('metro-station', { sys: 'TRTC' }), undefined); assert.ok(E.bus.Taipei);
+  serve = async p => String(p).includes('days') ? new Response('', { status: 404 }) : files(p);
+  const G = new Data(); await load(G);
+  assert.equal(G.days, null, '沒有假日表就照星期幾'); assert.ok(G.row('metro-timetable', { sys: 'TRTC' }));
 });
 
 test('站牌超過 30 天才更新，一天最多試一次，失敗沿用舊的，全部清除也清掉', async t => {
