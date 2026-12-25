@@ -1,0 +1,45 @@
+// 公車公開檔：打包站牌、展開站牌、讀到站時間。網站和打包工具共用，不碰畫面。
+const DIR = { Taipei: 'blobbus', NewTaipei: 'ntpcbus' };
+export const openUrl = (city, file) => `https://tcgbusfs.blob.core.windows.net/${DIR[city]}/${file}.gz`;
+const E5 = 1e5;
+
+// 站牌檔和路線檔 → 給網站用的精簡格式：{ at, city, names, routes: [[路線代碼, 路線名, 去程, 返程]] }，每站是 [站牌代碼, 站名索引, 緯度, 經度]
+export function packStops(stopRows, routeRows, city, at) {
+  const label = new Map(), names = [], seen = new Map(), routes = new Map();
+  for (const r of routeRows) if (!label.has(r.Id)) label.set(r.Id, String(r.nameZh ?? '').trim());
+  const nameNo = n => { if (!seen.has(n)) { seen.set(n, names.length); names.push(n) } return seen.get(n) };
+  for (const s of [...stopRows].sort((a, b) => a.routeId - b.routeId || a.seqNo - b.seqNo)) {
+    const lat = Number(s.latitude), lng = Number(s.longitude), dir = Number(s.goBack);
+    if (!label.get(s.routeId) || !(lat > 21 && lat < 27 && lng > 118 && lng < 123) || dir !== 0 && dir !== 1) continue;
+    if (!routes.has(s.routeId)) routes.set(s.routeId, [s.routeId, label.get(s.routeId), [], []]);
+    routes.get(s.routeId)[2 + dir].push([s.Id, nameNo(String(s.nameZh ?? '').trim()), Math.round(lat * E5), Math.round(lng * E5)]);
+  }
+  return { at, city, names, routes: [...routes.values()] };
+}
+export const countStops = p => p.routes.reduce((n, r) => n + r[2].length + r[3].length, 0);
+
+// 展開成每個方向一條路線，另外依路線名做索引
+export function openStops(p) {
+  const routes = [], byName = new Map();
+  for (const [route, name, ...dirs] of p.routes) dirs.forEach((list, dir) => {
+    if (list.length < 2) return;
+    const r = { route, name, dir, city: p.city, stops: list.map(([id, n, lat, lng]) => ({ id, name: p.names[n], lat: lat / E5, lng: lng / E5 })) };
+    routes.push(r); byName.set(name, [...(byName.get(name) || []), r]);
+  });
+  return { at: p.at, city: p.city, routes, byName };
+}
+
+// 到站時間：Map(站牌代碼 → { st, at, t })。st 0 有倒數、1 還沒發車、2 交管不停、3 末班已過、4 今天沒開
+// 檔案裡的 GoBack 是發車狀態（2 是還沒發車），不是方向，所以只用站牌代碼對。want 有給就只留那些站
+export function readEta(json, want) {
+  const m = /^(\d{4})\/(\d\d)\/(\d\d) (\d\d:\d\d:\d\d)$/.exec(json?.EssentialInfo?.UpdateTime || '');
+  if (!m || !Array.isArray(json.BusInfo)) throw new Error('公車檔的格式和預期不同');
+  const at = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}+08:00`), rows = new Map();
+  for (const r of json.BusInfo) {
+    if (want && !want.has(r.StopID)) continue;
+    const s = Number(r.EstimateTime);
+    if (r.EstimateTime == null || r.EstimateTime === '' || !Number.isFinite(s)) continue;
+    rows.set(r.StopID, s >= 0 ? { st: String(r.GoBack) === '2' ? 1 : 0, at, t: at + s * 1000 } : { st: s >= -4 ? -s : 4, at, t: null });
+  }
+  return { at, rows };
+}
