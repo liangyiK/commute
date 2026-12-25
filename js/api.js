@@ -37,6 +37,7 @@ const busKey = city => new Request(location.origin + '/_bus/' + city);
 export async function load(D) {
   await Promise.all([
     local('rail').then(j => { for (const x of j.items) D.keep(x.q, x.p, x.v, j.at) }),
+    local('days').then(j => D.calendar(j)),
     ...CITY.map(c => local('bus-' + c).then(j => D.stops(j))),
   ].map(x => x.catch(() => {})));
   try {

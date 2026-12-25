@@ -1,4 +1,4 @@
-import { esc, hm, by, dist, clock, Data, plan, needs, network, foundFor, LASTS } from './core.js';
+import { esc, hm, by, bare, dist, clock, Data, plan, needs, network, foundFor, LASTS } from './core.js';
 import { ask, openEta, load, save, wipe, refreshStops, getPass, setPass } from './api.js';
 import { feeder } from './feed.js';
 import { paint } from './scene.js';
@@ -57,7 +57,8 @@ function item(o, v, c) {
   const seg = (m, cls, i, k) => `<span class="n ${cls}" style="flex:${Math.max(1, m)} 1 40px${k ? ';--c:' + k : ''}">${ic(i)}${m}</span>`;
   const segs = seg(o.w, '', 'walk') + (o.legs.length ? (S.buf ? seg(S.buf, '', 'clock') : '') + o.legs.map((l, i) => (i ? seg(l.tr, '', 'clock') : '') + seg(l.d, 'go', lic[l.k], l.c)).join('') + seg(o.e, '', 'walk') : '');
   const steps = o.legs.length ? [[o.leave, `出門，走 ${o.w} 分鐘到${esc(o.legs[0].x)}`]] : [[c.now, `走 ${o.w} 分鐘`]];
-  o.legs.forEach((l, i) => { if (i) steps.push([l.at - l.tr, `轉乘和等車，約 ${l.tr} 分鐘`]); steps.push([l.at, `${esc(by(l.nm))}${l.note ? `（${esc(l.note)}）` : ''}到${esc(l.y)}，${l.d} 分鐘`, l.c]) });
+  const change = (p, l) => p.y === l.x || l.k !== 'bus' && bare(p.y) === bare(l.x) ? '轉乘和等車，' : `走到${esc(l.k === 'metro' ? '捷運' + l.x.replace(/站$/, '') + '站' : l.x)}轉車，連等車`; // 不在同一個地方上車時，要寫去哪裡搭；公車站牌常有好幾支，名字照寫
+  o.legs.forEach((l, i) => { if (i) steps.push([l.at - l.tr, `${change(o.legs[i - 1], l)}約 ${l.tr} 分鐘`]); steps.push([l.at, `${esc(by(l.nm))}${l.note ? `（${esc(l.note)}）` : ''}到${esc(l.y)}，${l.d} 分鐘`, l.c]) });
   if (o.legs.length) steps.push([o.off, `下車，走 ${o.e} 分鐘`]);
   steps.push([o.arr, `到${esc(place(S.to).n)}`]);
   const dot = { 即時: '', 推算: ' est', 時刻表: ' tt' }[o.live], inn = o.board - c.now, miss = o.legs.length && o.board !== o.next && o.next < o.board;
