@@ -1,0 +1,104 @@
+# 自動更新資料：臺鐵每週、公車和捷運每月，也能手動執行。
+# 公車和捷運要 Secrets 裡的 TDX_ID、TDX_SECRET；臺鐵不用。
+# 排程只在預設分支上的這個檔案生效。
+name: 更新資料
+on:
+  schedule:
+    - cron: '17 19 * * 0' # 每週一 03:17（臺灣時間）：臺鐵
+    - cron: '47 19 1 * *' # 每月 2 日 03:47（臺灣時間）：公車和捷運
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: 要更新哪一種
+        type: choice
+        options: [all, tra, bus, metro]
+        default: all
+permissions:
+  contents: write
+concurrency:
+  group: data
+  cancel-in-progress: false
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # 手動執行用選的種類；排程依是哪一條 cron 決定
+      KIND: ${{ github.event.inputs.kind || (github.event.schedule == '17 19 * * 0' && 'tra' || 'monthly') }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: 臺鐵
+        id: tra
+        if: env.KIND == 'all' || env.KIND == 'tra'
+        continue-on-error: true
+        run: |
+          if [ ! -f tools/bake-tra.mjs ]; then echo '::notice::跳過臺鐵：tools/bake-tra.mjs 還不存在'; exit 0; fi
+          node tools/bake-tra.mjs
+
+      - name: 公車
+        id: bus
+        if: env.KIND == 'all' || env.KIND == 'bus' || env.KIND == 'monthly'
+        continue-on-error: true
+        env:
+          TDX_ID: ${{ secrets.TDX_ID }}
+          TDX_SECRET: ${{ secrets.TDX_SECRET }}
+        run: |
+          if [ ! -f tools/bake-bus.mjs ]; then echo '::notice::跳過公車：tools/bake-bus.mjs 還不存在'; exit 0; fi
+          if [ -z "$TDX_ID" ] || [ -z "$TDX_SECRET" ]; then echo '::notice::跳過公車：沒有設定 Secrets TDX_ID、TDX_SECRET'; exit 0; fi
+          node tools/bake-bus.mjs
+
+      - name: 捷運
+        id: metro
+        if: env.KIND == 'all' || env.KIND == 'metro' || env.KIND == 'monthly'
+        continue-on-error: true
+        env:
+          TDX_ID: ${{ secrets.TDX_ID }}
+          TDX_SECRET: ${{ secrets.TDX_SECRET }}
+        run: |
+          if [ ! -f tools/bake-metro.mjs ]; then echo '::notice::跳過捷運：tools/bake-metro.mjs 還不存在'; exit 0; fi
+          if [ -z "$TDX_ID" ] || [ -z "$TDX_SECRET" ]; then echo '::notice::跳過捷運：沒有設定 Secrets TDX_ID、TDX_SECRET'; exit 0; fi
+          # 打包工具有原始檔就不向 TDX 要，所以先移開倉庫裡的舊檔，打包完放回來
+          rm -f tools/raw/metro-*.json
+          status=0
+          node tools/bake-metro.mjs || status=$?
+          git checkout -- tools/raw
+          exit $status
+
+      - name: 資料目錄
+        run: node tools/index.mjs
+
+      - name: 測試
+        run: node --test
+
+      - name: 提交到 main，並更新 gh-pages
+        run: |
+          git add public/data
+          if git diff --cached --quiet; then echo '資料沒有變動'; exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "自動更新資料（$KIND）"
+          # 打包期間 main 有新提交就接在後面，再測一次；不強制推送
+          if ! git push origin HEAD:main; then
+            git checkout -- . && git clean -fdq tools public
+            git fetch --unshallow origin main
+            git rebase origin/main
+            node tools/index.mjs
+            git add public/data
+            git diff --cached --quiet || git commit -m '重新產生資料目錄'
+            node --test
+            git push origin HEAD:main
+          fi
+          git fetch origin gh-pages
+          git push origin "$(git commit-tree HEAD:public -p origin/gh-pages -m '更新網站')":refs/heads/gh-pages
+
+      - name: 有打包失敗就標示
+        if: steps.tra.outcome == 'failure' || steps.bus.outcome == 'failure' || steps.metro.outcome == 'failure'
+        run: |
+          echo '::error::有打包工具失敗，舊資料保留。請看上面的步驟紀錄'
+          exit 1
