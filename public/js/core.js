@@ -393,8 +393,8 @@ export function odTrains(D, o, d, date) {
   T.od.set(key, out.sort((a, b) => a.dep - b.dep));
   return out;
 }
-// 要先訂位或不是一般載客的車種（臺鐵公開時刻表的車種代碼和名稱）
-const NOSEAT = { codes: ['1102', '1105', '1107', '110G', '110H'], names: /太魯閣|普悠瑪|3000|觀光|團體|郵輪/ };
+// 只收當班車票（不能刷悠遊卡、用定期票）、不是一般載客，或認不得的車種（臺鐵公開時刻表的車種代碼和名稱）
+const NOSEAT = { codes: ['1101', '1102', '1105', '1106', '1107', '110G', '110H', '110K', '110M'], names: /太魯閣|普悠瑪|3000|觀光|團體|郵輪|^車種/ };
 const railWays = (D, A, B, max) => railPairs(D, A, B, max).map(o => ({ w: o.w, e: o.e, est: o.est, legs: [{ k: 'rail', nm: '臺鐵', c: '#4b5563', x: o.a.name, y: o.b.name, d: Math.max(2, Math.round(dist(o.a, o.b) / 800) + 2), xw: 0, o: o.a.id, to: o.b.id }, ...o.more] }));
 
 /* ---- 按按鈕找到的走法，接上內建資料 ---- */

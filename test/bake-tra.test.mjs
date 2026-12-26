@@ -45,7 +45,7 @@ test('同車次同時刻合併，時刻不同分兩筆，查不到的站略過',
   assert.deepEqual(data.types, { 1131: '區間' });
   assert.deepEqual(data.stations[0], ['1000', '站0', 2200000, 12000000]);
   assert.deepEqual(data.box, [22, 120, 22.02, 120.01]);
-  assert.equal(typeName('110G'), '自強(3000)'); assert.equal(typeName('1199'), '車種1199');
+  assert.equal(typeName('110G'), '自強(3000)'); assert.equal(typeName('1199'), '車種1199'); assert.equal(typeName('110K'), '自強(3000)'); assert.equal(typeName('1106'), '觀光列車');
 });
 
 test('抓 30 天並寫檔', async t => {

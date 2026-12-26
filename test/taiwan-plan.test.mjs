@@ -135,3 +135,10 @@ test('資料很多時，第一次計算也在 200 毫秒內', t => {
   const t0 = performance.now(); plan(D, S, P.文山里, P.左營, 'x', c); needs(D, S, P.文山里, P.左營, c); const ms = performance.now() - t0;
   t.diagnostic(ms.toFixed(0) + ' 毫秒'); assert.ok(ms < 200, String(ms));
 });
+
+test('臺鐵：只收當班車票、觀光列車和認不得的車種不列出來', () => {
+  const D = new Data(), codes = ['1131', '1108', '1101', '1106', '1107', '110G', '110H', '110K', '110M', '1130'];
+  D.trains = { from: '2026-12-28', n: 1, types: { 1131: '區間', 1108: '自強', 1130: '車種1130' }, od: new Map(),
+    trains: codes.map((c, i) => [c, c, '1', [['4400', 480 + i, 481 + i], ['5000', 510 + i, 511 + i]]]) };
+  assert.deepEqual(odTrains(D, '4400', '5000', '2026-12-28').map(t => t.no), ['1131', '1108']);
+});
