@@ -24,6 +24,9 @@ const day = ms => clock(ms).date;
 async function builtin() {
   const rail = await local('rail'), say = [`捷運和臺鐵（${day(rail.at)}）：${rail.items.reduce((n, x) => n + x.v.length, 0)} 筆`];
   for (const c of CITY) { const p = await local('bus-' + c); say.push(`${NAME[c]}公車（${day(p.at)}）：${p.routes.length} 條路線、${countStops(p)} 個站牌`) }
+  const index = await local('index').catch(() => null);
+  if (index?.packs) { const n = k => index.packs.filter(p => p.kind === k).length; say.push(`全台資料目錄（${day(index.at)}）：公車站牌 ${n('bus')} 份、公車班表 ${n('sched')} 份、捷運 ${n('metro')} 份、臺鐵時刻 ${n('tra')} 份`) }
+  else say.push('沒有全台資料目錄，只有雙北');
   return [G, say.join('；') + '。'];
 }
 async function bus(city, raws) {

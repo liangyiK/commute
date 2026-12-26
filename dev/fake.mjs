@@ -1,6 +1,7 @@
 // 本機示範和測試共用：讀內建資料、假的 TDX 回應。不連網。
 import { readFileSync } from 'node:fs';
-import { Data, CITY, clock, busCandidates } from '../public/js/core.js';
+import { Data, CITY, clock, busCandidates, tdxCity } from '../public/js/core.js';
+import { PACKS, INDEX } from './taiwan.mjs';
 
 const read = n => JSON.parse(readFileSync(new URL(`../public/data/${n}.json`, import.meta.url), 'utf8'));
 let files;
@@ -25,10 +26,14 @@ function liveBoard(sys, now) {
   return { LiveBoards: rows('metro-s2s', sys).flatMap((q, n) => q.ids.flatMap((id, i) => [q.ids[0], q.ids.at(-1)].filter(z => z !== id).map(z => ({ StationID: id, LineID: q.line, DestinationStationID: z, DestinationStationName: zh(name.get(z) || z), EstimateTime: 1 + (i + n) % 6, ServiceStatus: 0, SrcUpdateTime: iso(now) })))) };
 }
 function busEta(city, filter, now) {
-  const want = new Set([...filter.matchAll(/'([A-Z]+\d+)'/g)].map(m => m[1])), out = [];
+  const want = new Set([...filter.matchAll(/'([A-Za-z0-9_-]+)'/g)].map(m => m[1])), out = [];
+  if (!PRE[city]) return otherEta(city, want, now);
   for (const r of data().bus[city].routes) if (want.has(PRE[city] + r.route)) r.stops.forEach((s, i) => out.push({ RouteUID: PRE[city] + r.route, Direction: r.dir, StopUID: PRE[city] + s.id, StopStatus: 0, EstimateTime: (i % 12) * 90 + 60, SrcUpdateTime: iso(now) }));
   return { N1Datas: out };
 }
+// 雙北以外照全台版假資料回，格式是 TDX 的陣列
+const otherEta = (city, want, now) => INDEX.packs.filter(k => k.kind === 'bus' && !PRE[k.id] && tdxCity(k.id) === city).flatMap(k => PACKS[k.f].routes).filter(r => want.has(r[0]) && r[2] !== 'KHH60A') // 假日才開的支線不回
+  .flatMap(r => [r[4], r[5]].flatMap((stops, dir) => stops.map((s, i) => ({ RouteUID: r[0], SubRouteUID: r[2], Direction: dir, StopUID: s[0], StopStatus: 0, EstimateTime: i * 240 + 420, SrcUpdateTime: iso(now) }))));
 const two = n => String(n).padStart(2, '0');
 const trainTime = m => two(m / 60 % 24 | 0) + ':' + two(m % 60);
 const trains = (o, d) => ({ TrainTimetables: Array.from({ length: 54 }, (_, i) => ({ TrainInfo: { TrainNo: String(1000 + i), TrainTypeName: zh('區間'), TrainTypeCode: '6' }, StopTimes: [{ StationID: o, DepartureTime: trainTime(360 + i * 20) }, { StationID: d, ArrivalTime: trainTime(375 + i * 20) }] })) });
@@ -48,7 +53,7 @@ export function fakeTdx(input, now = Date.now()) {
   let m;
   if (p.endsWith('/openid-connect/token')) return json({ access_token: 'demo', expires_in: 3600 });
   if (m = /\/Metro\/LiveBoard\/(\w+)$/.exec(p)) return json(liveBoard(m[1], now));
-  if (m = /\/EstimatedTimeOfArrival\/City\/(\w+)$/.exec(p)) return json(busEta(m[1], url.searchParams.get('$filter') || '', now));
+  if (m = /\/EstimatedTimeOfArrival\/(?:City\/)?(\w+)$/.exec(p)) return json(busEta(m[1], url.searchParams.get('$filter') || '', now));
   if (m = /\/OD\/(\w+)\/to\/(\w+)\//.exec(p)) return json(trains(m[1], m[2]));
   if (p.endsWith('/TrainLiveBoard')) return json({ TrainLiveBoards: Array.from({ length: 54 }, (_, i) => ({ TrainNo: String(1000 + i), DelayTime: (i + clock(now).now) % 7 === 0 ? 3 : 0 })) });
   if (p.endsWith('/routing')) return json(routing(url, now));
