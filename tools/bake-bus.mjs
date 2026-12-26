@@ -4,6 +4,14 @@
 //       --max-points=0.5  這一輪最多用幾點，預設 1
 //       --raw             TDX 原始回應存進 tools/raw/，下次直接用，不再扣點（檔案很大，不要提交）
 // 臺北、新北的站牌沿用現有的 bus-Taipei.json、bus-NewTaipei.json，只補班表。
+//
+// 格式沒寫到的地方，這裡這樣決定（還沒用真實資料驗過）：
+// - 凌晨三點前發車的算前一天的班次，和網站的 clock() 一致。
+// - 只有部分中途站有時間時，中間按距離分配，最後一個有時間的站之後按每分鐘 230 公尺估。
+// - 第一站沒有時間的班次（中途發車）不收；只開 SpecialDays 的也不收。
+// - 整條路線的班表都沒標國定假日時，照星期日的。
+// - 班表條數比舊檔少三成以上，和站牌一樣不覆蓋。
+// - 一點的流量以 150,000,000 位元組算；下一次回應至少預留 10 MB。單次回應比預留大時仍可能超過上限。
 import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
