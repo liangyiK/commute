@@ -1,22 +1,31 @@
 // 什麼時候抓什麼資料：公車公開檔、TDX、按按鈕找走法。不碰畫面，抓資料的函式由外面給，方便測試。
-import { needs, busCities, foundWays, remember, routeAsk, clock, keyOf, LASTS, PARSE } from './core.js';
+import { needs, busCities, wantPacks, foundWays, remember, routeAsk, clock, keyOf, LASTS, PARSE } from './core.js';
 import { readEta } from './busdata.js';
 
 const LOCKED = ['pass', 'nopass', 'nokey', 'key']; // 這幾種不改設定就不會好，不要一直問
 const EVERY = 5e4, REST = 3e5, NOAPI = 6e5;
 
-export function feeder({ D, ask, openEta, look, save = () => {}, changed = () => {}, keepRoutes = () => {}, locked = () => {}, now = Date.now }) {
-  const fly = new Set();
-  const F = { fly, ready: false, stop: '', hold: 0, tell: '', noapi: false, finding: null };
+export function feeder({ D, ask, openEta, loadPacks, look, save = () => {}, changed = () => {}, keepRoutes = () => {}, locked = () => {}, now = Date.now }) {
+  const fly = new Set(), loading = new Set();
+  const F = { fly, loading, ready: false, stop: '', hold: 0, tell: '', noapi: false, finding: null };
 
   // 公車到站直接抓公開檔，跟 TDX 忙不忙無關。連續失敗兩次就改問 TDX（needs 會排），五分鐘後再試
   async function open(city, o) {
     try { D.eta[city] = readEta(await openEta(city)); o.fails = 0 } catch { if (++o.fails >= 2) o.next = now() + REST }
     o.busy = false; changed(); pump();
   }
+  // 起點終點附近還沒載的檔。剛剛沒載成的過一分鐘再試
+  const lacking = (A, B) => loadPacks ? wantPacks(D, [A, B]).filter(k => !loading.has(k.f) && !(now() - D.failed.get(k.f) < 6e4)) : [];
+  async function packs(list) {
+    for (const k of list) loading.add(k.f);
+    try { await loadPacks(D, list, now()) } finally { for (const k of list) loading.delete(k.f); changed(); pump() }
+  }
   function pump() {
     const { S, A, B, hidden } = look();
     if (!F.ready || hidden) return;
+    const more = lacking(A, B);
+    if (more.length) packs(more);
+    if (loading.size) return; // 檔案載完再決定要抓什麼，免得向 TDX 要手邊就有的東西
     for (const city of busCities(D, S, A, B)) {
       const o = D.open[city] ||= { fails: 0, next: 0, busy: false };
       if (o.busy || now() < o.next) continue;
@@ -70,6 +79,6 @@ export function feeder({ D, ask, openEta, look, save = () => {}, changed = () =>
   const unlock = () => { F.stop = ''; F.hold = 0; F.tell = ''; F.noapi = false };
   const reset = () => { unlock(); F.finding = null; D.clear() };
   // 還在等第一批資料嗎
-  const waiting = () => { const { S, A, B } = look(); return !F.ready || Object.values(D.open).some(o => o.busy) || !F.stop && !F.noapi && (fly.size > 0 || now() < F.hold || needs(D, S, A, B, clock(now())).length > 0) };
+  const waiting = () => { const { S, A, B } = look(); return !F.ready || loading.size > 0 || lacking(A, B).length > 0 || Object.values(D.open).some(o => o.busy) || !F.stop && !F.noapi && (fly.size > 0 || now() < F.hold || needs(D, S, A, B, clock(now())).length > 0) };
   return Object.assign(F, { pump, find, unlock, reset, waiting });
 }

@@ -74,13 +74,34 @@ export const PARSE = {
 export const keyOf = (q, p = {}) => q + '?' + new URLSearchParams(Object.entries(p).sort());
 export class Data {
   constructor() { this.m = new Map(); this.v = 0; this.cand = new Map(); this.clear() }
-  clear() { this.m.clear(); this.bus = {}; this.eta = {}; this.open = {}; this.saved = []; this.days = null; this.cand.clear(); this.v++ } // bus 是站牌，eta 是公開檔的到站時間，open 是公開檔的抓取狀況，saved 是查過的走法，days 是假日表
+  // bus 是站牌，sched 是公車班表，eta 是公開檔的到站時間，open 是公開檔的抓取狀況，saved 是查過的走法，days 是假日表。
+  // index 是資料目錄，loaded、failed 記哪些檔載過、哪些沒載成；meta 是各捷運系統的路線名稱和有沒有倒數；trains 是臺鐵時刻
+  clear() { this.m.clear(); this.bus = {}; this.sched = {}; this.eta = {}; this.open = {}; this.saved = []; this.days = null; this.index = null; this.loaded = new Set(); this.failed = new Map(); this.meta = {}; this.trains = null; this.net = null; this.cand.clear(); this.v++ }
   put(q, p, raw, at, got = at) { // at 是 TDX 給資料的時間，got 是收到的時間
-    if (q === 'bus-eta') for (const k of this.m.keys()) if (k.startsWith('bus-eta?') && k.includes('city=' + p.city)) this.m.delete(k); // 路線換了，舊的那份就不用了
+    if (q === 'bus-eta') for (const k of this.m.keys()) if (etaOf(k) === p.city) this.m.delete(k); // 路線換了，舊的那份就不用了
     this.m.set(keyOf(q, p), { at, got, v: PARSE[q](raw, p) }); this.v++;
   }
   keep(q, p, v, at) { this.m.set(keyOf(q, p), { at, got: at, v, keep: true }); this.v++ } // 內建資料已經整理好，不會過期
-  stops(packed) { this.bus[packed.city] = openStops(packed); this.cand.clear(); this.v++ }
+  stops(packed, id = packed.city) { this.bus[id] = openStops(packed, id); this.cand.clear(); this.v++ }
+  schedule(id, packed) { this.sched[id] = packed; this.cand.clear(); this.v++ }
+  metro(packed) {
+    const find = q => packed.items.find(i => i.q === q)?.v;
+    if (!SYS.includes(packed.sys) || !find('metro-station')?.length) throw new Error('捷運檔的內容不對');
+    for (const q of RAIL_Q) this.keep(q, { sys: packed.sys }, find(q) || [], packed.at); // 沒給的當成空的，不去問 TDX
+    this.meta[packed.sys] = { lines: packed.lines || {}, live: packed.live !== false };
+  }
+  rail(packed) {
+    if (!packed.trains?.length || !packed.stations?.length) throw new Error('臺鐵檔的內容不對');
+    this.trains = { ...packed, by: null, od: new Map() };
+    this.keep('tra-station', {}, packed.stations.map(([id, name, lat, lng]) => ({ id, name, lat: lat / 1e5, lng: lng / 1e5 })), packed.at);
+  }
+  // 照目錄的種類放進來
+  pack(entry, packed) {
+    if (entry.kind === 'bus') this.stops(packed, entry.id);
+    else if (entry.kind === 'sched') this.schedule(entry.id, packed);
+    else if (entry.kind === 'metro') this.metro(packed);
+    else if (entry.kind === 'tra') this.rail(packed);
+  }
   calendar(days) { this.days = days; this.v++ }
   miss(q, p, at, hold, why) { const o = this.m.get(keyOf(q, p)); this.m.set(keyOf(q, p), { ...o, bad: at + hold, why }); this.v++ }
   row(q, p) { return this.m.get(keyOf(q, p)) }
@@ -88,10 +109,18 @@ export class Data {
 }
 
 /* ---- 捷運路網 ---- */
-export const SYS = ['TRTC', 'NTMC'], CITY = ['Taipei', 'NewTaipei'];
+export const SYS = ['TRTC', 'NTMC', 'KRTC', 'KLRT', 'TYMC', 'TMRT', 'NTDLRT', 'NTALRT', 'NTRT', 'TRTCMG'];
+export const CITY = ['Taipei', 'NewTaipei']; // 有免金鑰公開檔的城市
 const PRE = { Taipei: 'TPE', NewTaipei: 'NWT' }; // 公開檔的代碼加上這個，就是 TDX 的代碼
+const RAIL_Q = ['metro-station', 'metro-s2s', 'metro-transfer', 'metro-frequency', 'metro-timetable'];
+// 同一個都會區的系統，轉乘表可能寫到對方的車站代碼
+const AREA = [['TRTC', 'NTMC', 'TYMC', 'NTDLRT', 'NTALRT', 'NTRT', 'TRTCMG'], ['KRTC', 'KLRT'], ['TMRT']];
+export const tdxCity = id => id.startsWith('InterCity') ? 'InterCity' : id; // 公路客運分成好幾個檔，問 TDX 時是同一個端點
+export const busAreas = D => [...CITY.filter(c => D.bus[c]), ...Object.keys(D.bus).filter(c => !CITY.includes(c)).sort()]; // 雙北排前面，順序固定
+const etaOf = k => k.startsWith('bus-eta?') ? new URLSearchParams(k.slice(8)).get('city') : null; // 不能用子字串比，Chiayi 和 ChiayiCounty 會混在一起
 const LINE = { BL: ['板南線', '#0067ae'], R: ['淡水信義線', '#c8102e'], G: ['松山新店線', '#00704a'], O: ['中和新蘆線', '#a85f00'], BR: ['文湖線', '#8a5a16'], Y: ['環狀線', '#7a6200'], LG: ['萬大線', '#5c7300'], K: ['安坑輕軌', '#7a5a2e'], V: ['淡海輕軌', '#b3372f'], LB: ['三鶯線', '#2f7fa8'] };
-const lineOf = id => LINE[id] || [id + '線', '#51666f'];
+// 路線名稱和顏色優先用捷運檔裡的；內建的這張表只給雙北
+const lineOf = (D, sys, id) => D.meta[sys]?.lines?.[id] || (sys === 'TRTC' || sys === 'NTMC') && LINE[id] || [id + '線', '#51666f'];
 // 捷運今天用哪一種班表。國定假日、補假、調整放假看假日欄；補班日用平日的；其他日子和日期表沒有的年份看星期幾
 const WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const today = (D, c) => D.days?.off?.[c.date] ? 'NationalHolidays' : D.days?.work?.[c.date] ? 'Monday' : WEEK[c.dow];
@@ -99,15 +128,15 @@ const runs = (s, k) => (s?.[k] ?? (k === 'NationalHolidays' ? s?.Sunday : null))
 
 // 有些站有位置卻不在任何路段裡（例如 R01）。代碼剛好接在某一段的頭或尾外側，就接上去
 function extend(st, seqs) {
-  const on = new Set(seqs.flatMap(q => q.ids)), code = id => /^([A-Z]+)(\d+)$/.exec(id || '');
+  const on = new Set(seqs.flatMap(q => q.ids)), code = s => /^([A-Z]+)(\d+)$/.exec(s?.code || '');
   for (const s of st.values()) {
-    const me = !on.has(s.id) && code(s.id);
+    const me = !on.has(s.id) && code(s);
     if (me) seqs.forEach((_, n) => {
       for (const head of [true, false]) {
-        const q = seqs[n], end = code(q.ids.at(head ? 0 : -1)), next = code(q.ids.at(head ? 1 : -2)), from = st.get(end?.[0]);
-        if (!from || !next || end[1] !== me[1] || next[1] !== me[1] || +me[2] !== +end[2] + Math.sign(end[2] - next[2])) continue;
+        const q = seqs[n], from = st.get(q.ids.at(head ? 0 : -1)), end = code(from), next = code(st.get(q.ids.at(head ? 1 : -2)));
+        if (q.sys !== s.sys || !end || !next || end[1] !== me[1] || next[1] !== me[1] || +me[2] !== +end[2] + Math.sign(end[2] - next[2])) continue;
         const add = (a, v) => head ? [v, ...a] : [...a, v];
-        seqs[n] = { line: q.line, ids: add(q.ids, s.id), run: add(q.run, Math.round(dist(from, s) / 550 * 60)), stop: add(q.stop, 25) };
+        seqs[n] = { sys: q.sys, line: q.line, ids: add(q.ids, s.id), run: add(q.run, Math.round(dist(from, s) / 550 * 60)), stop: add(q.stop, 25) };
       }
     });
   }
@@ -115,22 +144,29 @@ function extend(st, seqs) {
 
 // 捷運資料沒換就沿用同一份路網，連同記在上面的走法和站牌索引。即時資料更新不用重建
 const railData = D => SYS.flatMap(sys => ['metro-station', 'metro-s2s', 'metro-transfer'].map(q => D.get(q, { sys })));
+// 車站代碼前面加上系統名稱，不同系統的 R10 才不會撞在一起。自己系統沒有這一站時，找同一區的其他系統
+function stationId(st, sys, code) {
+  if (st.has(sys + ':' + code)) return sys + ':' + code;
+  for (const other of AREA.find(a => a.includes(sys)) || []) if (st.has(other + ':' + code)) return other + ':' + code;
+  return sys + ':' + code;
+}
 export function network(D) {
   if (D.net?.v === D.v) return D.net;
   const data = railData(D);
   if (D.net && data.every((x, i) => x === D.net.data[i])) { D.net.v = D.v; return D.net }
   const st = new Map(), seqs = [], of = new Map(), x = new Map();
   for (const sys of SYS) {
-    for (const s of D.get('metro-station', { sys }) || []) if (!st.has(s.id)) st.set(s.id, { ...s, sys });
-    for (const q of D.get('metro-s2s', { sys }) || []) seqs.push(q);
+    for (const s of D.get('metro-station', { sys }) || []) if (!st.has(sys + ':' + s.id)) st.set(sys + ':' + s.id, { ...s, id: sys + ':' + s.id, code: s.id, sys });
   }
+  for (const sys of SYS) for (const q of D.get('metro-s2s', { sys }) || []) seqs.push({ ...q, sys, ids: q.ids.map(id => stationId(st, sys, id)) });
   extend(st, seqs);
   for (const q of seqs) for (const id of q.ids) of.set(id, [...(of.get(id) || []), q]);
   const link = (a, b, m) => { if (!x.has(a)) x.set(a, new Map()); if (!x.get(a).has(b)) x.get(a).set(b, m) };
-  for (const sys of SYS) for (const t of D.get('metro-transfer', { sys }) || []) { const m = Math.max(1, t.m || 4); link(t.a, t.b, m); link(t.b, t.a, m) }
+  for (const sys of SYS) for (const t of D.get('metro-transfer', { sys }) || []) { const m = Math.max(1, t.m || 4), a = stationId(st, sys, t.a), b = stationId(st, sys, t.b); link(a, b, m); link(b, a, m) }
   const all = [...st.values()], nm = new Map(all.map(s => [s, bare(s.name)]));
-  for (const a of all) for (const b of all) if (a.id !== b.id && (nm.get(a) === nm.get(b) || Math.abs(a.lat - b.lat) < .002 && dist(a, b) < 150)) link(a.id, b.id, 5);
-  return D.net = { v: D.v, data, st, seqs, of, x, all, reach: new Map(), grid: null, stops: new WeakMap() };
+  // 同名的站要夠近才算同一站，全台有不同城市的同名車站
+  for (const a of all) for (const b of all) if (a.id !== b.id && (nm.get(a) === nm.get(b) && dist(a, b) < 1500 || Math.abs(a.lat - b.lat) < .002 && dist(a, b) < 150)) link(a.id, b.id, 5);
+  return D.net = { v: D.v, data, st, seqs, of, x, all, line: (sys, id) => lineOf(D, sys, id), reach: new Map(), grid: null, stops: new WeakMap() };
 }
 const ride = (q, i, j) => { const [a, b] = i < j ? [i, j] : [j, i]; let s = 0; for (let k = a; k < b; k++) s += q.run[k] + (k > a ? q.stop[k] : 0); return Math.max(1, Math.round(s / 60)) };
 const near = (all, p, max, n) => all.map(s => ({ ...s, w: walk(p, s) })).filter(s => s.w <= max).sort((a, b) => a.w - b.w).slice(0, n);
@@ -151,7 +187,7 @@ function spread(N, start) {
       q.ids.forEach((y, j) => {
         if (j === i) return;
         const d = ride(q, i, j), t = L.t + 3 + d;
-        if (t < Math.min(best.get(y)?.t ?? 1e9, got.get(y)?.t ?? 1e9)) got.set(y, { t, xw: 0, legs: [...L.legs, { q, line: q.line, x: id, y, d, xw: L.xw }] });
+        if (t < Math.min(best.get(y)?.t ?? 1e9, got.get(y)?.t ?? 1e9)) got.set(y, { t, xw: 0, legs: [...L.legs, { q, sys: q.sys, line: q.line, x: id, y, d, xw: L.xw }] });
       });
     }
     front = [];
@@ -163,7 +199,7 @@ function spread(N, start) {
   }
   return best;
 }
-const metroLeg = (N, l) => ({ k: 'metro', nm: lineOf(l.line)[0], c: lineOf(l.line)[1], line: l.line, xid: l.x, yid: l.y, x: N.st.get(l.x)?.name || l.x, y: N.st.get(l.y)?.name || l.y, d: l.d, xw: l.xw });
+const metroLeg = (N, l) => ({ k: 'metro', nm: N.line(l.sys, l.line)[0], c: N.line(l.sys, l.line)[1], line: l.line, sys: l.sys, xid: l.x, yid: l.y, x: N.st.get(l.x)?.name || l.x, y: N.st.get(l.y)?.name || l.y, d: l.d, xw: l.xw });
 
 function metroWays(D, A, B, max) {
   const N = network(D), out = [];
@@ -174,7 +210,7 @@ function metroWays(D, A, B, max) {
     for (const b of to) { const L = best.get(b.id); if (L?.legs.length) out.push({ w: a.w, e: b.w, est: a.w + L.t + b.w, legs: L.legs.map(l => metroLeg(N, l)) }) }
   }
   const seen = new Set();
-  return out.sort((a, b) => a.est - b.est).filter(o => { const k = o.legs.map(l => l.line).join(); return !seen.has(k) && seen.add(k) }).filter((o, i, a) => o.est < a[0].est + 20).slice(0, 3);
+  return out.sort((a, b) => a.est - b.est).filter(o => { const k = o.legs.map(l => l.sys + l.line).join(); return !seen.has(k) && seen.add(k) }).filter((o, i, a) => o.est < a[0].est + 20).slice(0, 3);
 }
 
 /* ---- 起點或終點附近有停的公車路線 ---- */
@@ -186,7 +222,7 @@ function nearRoutes(D, A, B, max) {
   const end = Math.max(max, 12), reachLat = (end + 1) * 75 / 1.3 / 111195; // 緯度差超過這個一定走不到，不用細算
   const close = (p, s, m) => { if (Math.abs(p.lat - s.lat) > reachLat) return null; const w = walk(p, s); return w <= m ? w : null };
   const all = [];
-  for (const city of CITY) for (const r of D.bus[city]?.routes || []) {
+  for (const city of busAreas(D)) for (const r of D.bus[city].routes) {
     const on = [], off = [];
     r.stops.forEach((s, i) => { const a = close(A, s, max), b = close(B, s, end); if (a !== null) on.push([i, a]); if (b !== null) off.push([i, b]) });
     if (on.length || off.length) all.push({ r, on, off });
@@ -199,36 +235,62 @@ function nearRoutes(D, A, B, max) {
 export const busCandidates = (D, A, B, max) => nearRoutes(D, A, B, max).direct;
 // 這條路線各站的到站資料：公開檔和 TDX 的，哪個新用哪個
 function stopRows(D, r) {
-  const mine = new Map(), open = D.eta[r.city]?.rows, pre = PRE[r.city];
+  const mine = new Map(), pre = PRE[r.city], open = pre && D.eta[r.city]?.rows;
   if (open) for (const s of r.stops) { const x = open.get(s.id); if (x) mine.set(s.id, x) }
   let ids = null;
   for (const [k, e] of D.m) if (k.startsWith('bus-eta?') && e.v) for (const x of e.v) {
-    if (x.route !== pre + r.route || x.dir !== r.dir) continue;
+    // 雙北的站牌代碼是公開檔的數字；其他地方直接用 StopUID，支線用 SubRouteUID 分。環狀線的方向 2 放在去程
+    if (pre ? x.route !== pre + r.route || x.dir !== r.dir : x.route !== r.route || x.dir !== r.dir && !(x.dir === 2 && r.dir === 0) || x.sub && r.sub && x.sub !== r.sub) continue;
     ids ||= new Set(r.stops.map(s => s.id));
-    const id = Number(String(x.uid).slice(pre.length)), o = mine.get(id);
+    const id = pre ? Number(String(x.uid).slice(pre.length)) : x.uid, o = mine.get(id);
     if (ids.has(id) && (!o || x.at > o.at || x.at === o.at && x.t != null && (o.t == null || x.t < o.t))) mine.set(id, x);
   }
   return mine;
 }
-// 每一站離起站幾分鐘：相鄰兩站都有倒數、差值合理就用差值，否則用距離估（每分鐘 230 公尺）
+/* ---- 公車班表：沒有即時到站時用 ---- */
+const BIT = { Monday: 1, Tuesday: 2, Wednesday: 4, Thursday: 8, Friday: 16, Saturday: 32, Sunday: 64, NationalHolidays: 128 };
+function timesOf(D, r) {
+  const runs = D.sched[r.city]?.runs, key = (r.sub ?? r.route) + '|';
+  return runs?.[key + r.dir] || r.dir === 0 && runs?.[key + 2] || null;
+}
+const recent = (x, c) => !!x && c.ms - x.at < 3e5;
+// 這一站今天還沒過的班次。times 是有寫發車時間的，bands 是只寫班距的時段。沒有班表回 null
+function planned(D, r, i, c) {
+  const run = timesOf(D, r);
+  if (!run) return null;
+  let bit = BIT[today(D, c)];
+  if (bit === 128 && ![...run.t || [], ...run.f || []].some(x => x[0] & 128)) bit = 64; // 整條都沒寫假日的，看星期日
+  const off = along(D, r, new Map())[i], t = (run.t || []).filter(x => x[0] & bit).flatMap(x => x[1]), f = (run.f || []).filter(x => x[0] & bit);
+  const times = [...new Set(t)].map(v => ({ t: Math.round(v + off), src: '時刻表', note: '時刻表' })).filter(x => x.t >= c.now).sort((a, b) => a.t - b.t);
+  const bands = f.map(([, a, b, min, max]) => ({ a: Math.round(a + off), b: Math.round(b + off), m: (min + max) / 2 })).filter(x => x.b >= c.now && x.m > 0);
+  return { times, bands, why: times.length || bands.length ? '後面的班次還不知道' : t.length || f.length ? '末班車開走了' : '今天沒有開' };
+}
+const serving = p => !!p && (p.times.length > 0 || p.bands.length > 0);
+
+// 每一站離起站幾分鐘：相鄰兩站都有倒數、差值合理就用差值；否則用班表寫的分鐘數，再沒有就用距離估（每分鐘 230 公尺）
 export function along(D, r, rows = stopRows(D, r)) {
-  const cum = [0];
+  const cum = [0], run = timesOf(D, r), m = run?.m?.length === r.stops.length ? run.m : null;
   for (let i = 1; i < r.stops.length; i++) {
-    const a = rows.get(r.stops[i - 1].id), b = rows.get(r.stops[i].id), guess = dist(r.stops[i - 1], r.stops[i]) / 230;
+    const a = rows.get(r.stops[i - 1].id), b = rows.get(r.stops[i].id), guess = m && m[i] >= m[i - 1] ? m[i] - m[i - 1] : dist(r.stops[i - 1], r.stops[i]) / 230;
     const d = a?.st === 0 && b?.st === 0 && a.t != null && b.t != null && Math.abs(a.at - b.at) < 6e4 ? (b.t - a.t) / 6e4 : -1;
     cum.push(cum[i - 1] + (d >= 0 && d <= guess * 4 + 3 ? d : guess));
   }
   return cum;
 }
 const busLeg = (r, i, j, cum) => ({ k: 'bus', nm: r.name, c: '#006d64', x: r.stops[i].name, y: r.stops[j].name, d: Math.max(1, Math.round(cum[j] - cum[i])), xw: 0, city: r.city, r, i, j });
-export function busWays(D, A, B, max) {
+// 同名路線只留一個。雙北兩市一起算；其他地方各縣市分開，不同縣市常有同名的路線
+const busName = r => PRE[r.city] ? r.name : r.city + ' ' + r.name;
+export function busWays(D, A, B, max, c) {
   const best = new Map(), better = (a, b) => a.gone - b.gone || a.est - b.est; // 末班開走或今天沒開的排後面
   for (const { r, on, off } of busCandidates(D, A, B, max)) {
-    const rows = stopRows(D, r), cum = along(D, r, rows);
-    for (const [i, w] of on) for (const [j, e] of off) {
-      if (j <= i) continue;
-      const n = { gone: rows.get(r.stops[i].id)?.st >= 3 ? 1 : 0, est: w + e + cum[j] - cum[i] + 4 }, o = best.get(r.name);
-      if (!o || better(n, o) < -.01) best.set(r.name, { ...n, w, e, legs: [busLeg(r, i, j, cum)] });
+    const rows = stopRows(D, r), cum = along(D, r, rows), name = busName(r);
+    for (const [i, w] of on) {
+      const x = rows.get(r.stops[i].id), gone = c && !PRE[r.city] && !recent(x, c) ? +!serving(planned(D, r, i, c)) : x?.st >= 3 ? 1 : 0;
+      for (const [j, e] of off) {
+        if (j <= i) continue;
+        const n = { gone, est: w + e + cum[j] - cum[i] + 4 }, o = best.get(name);
+        if (!o || better(n, o) < -.01) best.set(name, { ...n, w, e, legs: [busLeg(r, i, j, cum)] });
+      }
     }
   }
   return [...best.values()].sort(better).slice(0, 8);
@@ -268,7 +330,7 @@ export function mixCandidates(D, A, B, max) {
     for (const [n, s, x] of stationsBy(N, r)) {
       // last 是最後才搭公車：在第 n 站上車；否則在第 n 站下車轉捷運
       for (const [last, M, stops] of [[false, n > first && tail.get(s.id), on], [true, n < final && head.get(s.id), off]]) if (M) {
-        const foot = last ? walk(s, B) : walk(A, s), far = last ? end : max, key = [last, r.city, r.name, ...M.legs.map(l => l.line)].join('|');
+        const foot = last ? walk(s, B) : walk(A, s), far = last ? end : max, key = [last, r.city, r.name, ...M.legs.map(l => l.sys + l.line)].join('|');
         cum ||= along(D, r, new Map());
         for (const [k, w] of stops) {
           const [i, j] = last ? [n, k] : [k, n], est = w + WAIT + cum[j] - cum[i] + x + DOOR;
@@ -284,8 +346,10 @@ export function mixCandidates(D, A, B, max) {
 // 接上現在的到站資料。上車那一站沒開、末班開走，或轉乘的公車還沒有車在跑，就不列
 export function mixWays(D, A, B, max, c) {
   return mixCandidates(D, A, B, max).flatMap(({ last, r, i, j, w, e, xw, metro, est }) => {
-    const rows = stopRows(D, r), x = rows.get(r.stops[i].id);
-    if (!x || x.st > 1 || last && (x.t == null || c.ms - x.at > 3e5)) return [];
+    const rows = stopRows(D, r), x = rows.get(r.stops[i].id), live = () => x.st <= 1 && (!last || x.t != null && c.ms - x.at <= 3e5);
+    // 雙北照公開檔；公開檔掛掉、什麼都沒有時才看班表。其他地方沒有新的即時資料就看班表
+    if (PRE[r.city]) { if (x ? !live() : !(!rows.size && D.open[r.city]?.fails >= 2 && serving(planned(D, r, i, c)))) return [] }
+    else if (recent(x, c) ? x.st > 1 || !live() && !serving(planned(D, r, i, c)) : !serving(planned(D, r, i, c))) return [];
     const bus = busLeg(r, i, j, along(D, r, rows));
     return [{ w, e, est, legs: last ? [...metro, { ...bus, xw }] : [bus, { ...metro[0], xw }, ...metro.slice(1)] }];
   });
@@ -308,6 +372,29 @@ export function railPairs(D, A, B, max) {
   const ok = out.sort((x, y) => x.est - y.est).filter(o => o.est < straight + 15);
   return ok.filter((o, i) => ok.findIndex(p => p.b.id === o.b.id) === i).slice(0, 2);
 }
+// 有臺鐵檔就直接算某天兩站之間的直達車，格式和 tra-od 一樣。沒有檔案或超出日期範圍回 null
+export function odTrains(D, o, d, date) {
+  const T = D.trains, day = T ? Math.round((Date.parse(date) - Date.parse(T.from)) / 864e5) : -1;
+  if (!(day >= 0 && day < T?.n)) return null;
+  const key = [o, d, date].join();
+  let out = T.od.get(key);
+  if (out) return out;
+  if (!T.by) { T.by = new Map(); for (const t of T.trains) for (const s of t[3]) { if (!T.by.has(s[0])) T.by.set(s[0], []); T.by.get(s[0]).push(t) } }
+  out = [];
+  for (const [no, code, on, stops] of T.by.get(o) || []) {
+    if (on[day] !== '1') continue;
+    const i = stops.findIndex(s => s[0] === o), j = stops.findIndex((s, n) => n > i && s[0] === d), type = T.types?.[code] || '';
+    if (j < 0 || NOSEAT.codes.includes(String(code)) || NOSEAT.names.test(type)) continue;
+    let dep = stops[i][2] ?? stops[i][1], arr = stops[j][1] ?? stops[j][2];
+    if (dep < 180) { dep += 1440; arr += 1440 }
+    out.push({ no, type, code: String(code), dep, arr: arr < dep ? arr + 1440 : arr });
+  }
+  if (T.od.size >= 64) T.od.clear();
+  T.od.set(key, out.sort((a, b) => a.dep - b.dep));
+  return out;
+}
+// 要先訂位或不是一般載客的車種（臺鐵公開時刻表的車種代碼和名稱）
+const NOSEAT = { codes: ['1102', '1105', '1107', '110G', '110H'], names: /太魯閣|普悠瑪|3000|觀光|團體|郵輪/ };
 const railWays = (D, A, B, max) => railPairs(D, A, B, max).map(o => ({ w: o.w, e: o.e, est: o.est, legs: [{ k: 'rail', nm: '臺鐵', c: '#4b5563', x: o.a.name, y: o.b.name, d: Math.max(2, Math.round(dist(o.a, o.b) / 800) + 2), xw: 0, o: o.a.id, to: o.b.id }, ...o.more] }));
 
 /* ---- 按按鈕找到的走法，接上內建資料 ---- */
@@ -323,8 +410,8 @@ export function foundWays(D, A, B) {
   const N = network(D), names = new Map(), T = D.get('tra-station') || [];
   for (const s of N.all) names.set(bare(s.name), [...(names.get(bare(s.name)) || []), s.id]);
   const match = l => {
-    if (l.k === 'metro') for (const x of names.get(bare(l.from.name)) || []) for (const y of names.get(bare(l.to.name)) || []) for (const q of N.of.get(x) || []) if (x !== y && q.ids.includes(y)) return metroLeg(N, { line: q.line, x, y, d: ride(q, q.ids.indexOf(x), q.ids.indexOf(y)), xw: l.xw });
-    if (l.k === 'bus') for (const city of CITY) for (const b of D.bus[city]?.byName.get(l.nm) || []) {
+    if (l.k === 'metro') for (const x of names.get(bare(l.from.name)) || []) for (const y of names.get(bare(l.to.name)) || []) for (const q of N.of.get(x) || []) if (x !== y && q.ids.includes(y)) return metroLeg(N, { sys: q.sys, line: q.line, x, y, d: ride(q, q.ids.indexOf(x), q.ids.indexOf(y)), xw: l.xw });
+    if (l.k === 'bus') for (const city of busAreas(D)) for (const b of D.bus[city].byName.get(l.nm) || []) {
       if (!l.from.lat || !l.to.lat) continue;
       const pick = p => b.stops.reduce((m, s, i) => { const d = dist(s, p) + (bare(s.name) === bare(p.name) ? 0 : 60); return d < m.d ? { d, i } : m }, { d: 250, i: -1 }).i, i = pick(l.from), j = pick(l.to);
       if (i >= 0 && j > i) return { ...busLeg(b, i, j, along(D, b)), xw: l.xw };
@@ -341,11 +428,11 @@ export function foundWays(D, A, B) {
 /* ---- 班次 ---- */
 // 這班車的終點在不在我要下車的那一站之後
 function heads(N, l, dest, destName) {
-  const ends = N.st.has(dest) ? [dest] : N.all.filter(s => bare(s.name) === bare(destName)).map(s => s.id);
+  const id = stationId(N.st, l.sys, dest), ends = N.st.has(id) ? [id] : N.all.filter(s => bare(s.name) === bare(destName)).map(s => s.id);
   return ends.some(z => N.seqs.some(q => { const i = q.ids.indexOf(l.xid), j = q.ids.indexOf(l.yid), k = q.ids.indexOf(z); return i >= 0 && j >= 0 && k >= 0 && (i < j ? k >= j : k <= j) }));
 }
 const headway = (D, sys, line, c) => { for (const f of D.get('metro-frequency', { sys }) || []) if (f.line === line && runs(f.day, today(D, c))) { const h = f.heads.find(h => c.now >= h.a && c.now < h.b); if (h) return h.m } return null };
-export const ttAsk = (N, ids) => { const by = {}; for (const id of [...new Set(ids)].sort()) { const s = N.st.get(id)?.sys; if (s) (by[s] ||= []).push(id) } return Object.entries(by).map(([sys, a]) => ({ sys, ids: a.join() })) };
+export const ttAsk = (N, ids) => { const by = {}; for (const s of [...new Set(ids)].map(id => N.st.get(id)).filter(Boolean).sort((a, b) => a.code < b.code ? -1 : a.code > b.code ? 1 : 0)) (by[s.sys] ||= []).push(s.code); return Object.entries(by).map(([sys, a]) => ({ sys, ids: a.join() })) };
 const BY = new WeakMap(); // 整份時刻表依車站分好，只分一次
 function timetable(D, sys, id) {
   const all = D.get('metro-timetable', { sys });
@@ -360,10 +447,10 @@ function timetable(D, sys, id) {
 }
 
 function metroTimes(D, l, c) {
-  const N = network(D), sys = N.st.get(l.xid)?.sys, live = D.get('metro-live', { sys }), out = [];
-  if (live && !live.dead) for (const r of live.rows) if (r.id === l.xid && r.st === 0 && r.min != null && r.at && c.ms - r.at < 24e4 && heads(N, l, r.dest, r.destName)) out.push({ t: Math.floor(toMin(r.at, c) + r.min), src: '即時' });
+  const N = network(D), { sys, code } = N.st.get(l.xid) || {}, live = D.get('metro-live', { sys }), out = [];
+  if (live && !live.dead) for (const r of live.rows) if (r.id === code && r.st === 0 && r.min != null && r.at && c.ms - r.at < 24e4 && heads(N, l, r.dest, r.destName)) out.push({ t: Math.floor(toMin(r.at, c) + r.min), src: '即時' });
   out.sort((a, b) => a.t - b.t);
-  const last = out.at(-1)?.t ?? c.now - 1, kind = today(D, c), tt = (timetable(D, sys, l.xid) || []).filter(r => runs(r.day, kind) && heads(N, l, r.dest, r.destName)).flatMap(r => r.times).sort((a, b) => a - b);
+  const last = out.at(-1)?.t ?? c.now - 1, kind = today(D, c), tt = (timetable(D, sys, code) || []).filter(r => runs(r.day, kind) && heads(N, l, r.dest, r.destName)).flatMap(r => r.times).sort((a, b) => a - b);
   const h = headway(D, sys, l.line, c);
   for (const t of tt) if (t > last + (out.length ? 1 : 0)) out.push({ t, src: '時刻表' });
   if (!tt.length && out.length) for (let k = 1, g = h || 7; k < 9; k++) out.push({ t: Math.round(last + k * g), src: '推算' });
@@ -373,7 +460,13 @@ function metroTimes(D, l, c) {
 // 站牌只給最近一班。往上游看，預估時間突然變大的地方就是下一班車的位置，拿它推算後面幾班
 export function busTimes(D, l, c) {
   const { r, i } = l, found = stopRows(D, r), rows = new Map(r.stops.map(s => [s.id, found.get(s.id)]).filter(x => x[1]));
-  const me = rows.get(r.stops[i].id), out = [];
+  const me = rows.get(r.stops[i].id), out = [], open = !!PRE[r.city];
+  // 沒有即時資料時看班表。雙北只有公開檔連續抓不到、什麼都沒有時才看
+  if (open ? !rows.size && D.open[r.city]?.fails >= 2 : !recent(me, c)) {
+    const p = planned(D, r, i, c);
+    if (p) return p;
+    if (!open && !rows.size) return { times: out, why: D.sched[r.city] ? '沒有這條路線的時刻表' : '還沒拿到時刻表' };
+  }
   if (!me) return { times: out, why: rows.size ? '這一站現在沒有車的資料' : '還沒拿到到站時間' };
   if (me.st === 3) return { times: out, why: '末班車開走了' };
   if (me.st === 4) return { times: out, why: '今天沒有開' };
@@ -388,15 +481,22 @@ export function busTimes(D, l, c) {
     if (eta === null || t > eta + 1) { const g = Math.round(t + cum[i] - cum[k]); if (!out.length || g > out.at(-1).t + 1) out.push({ t: g, src: '推算' }) }
     eta = t;
   }
+  if (!open) { // 即時只有最近一班，趕不上的話後面接班表
+    const p = planned(D, r, i, c), last = out.at(-1)?.t;
+    if (p && !out.length) return p;
+    if (p) return { times: [...out, ...p.times.filter(x => x.t > last + 3)].filter(x => x.t >= c.now), bands: p.bands.map(b => ({ ...b, a: Math.max(b.a, last + 4) })).filter(b => b.a <= b.b), why: p.why };
+  }
   return { times: out.filter(x => x.t >= c.now), why: out.length ? '後面的班次還不知道' : me.st === 1 ? '還沒發車' : '還不知道下一班' };
 }
 function railTimes(D, l, c) {
-  const T = D.get('tra-od', { o: l.o, d: l.to, date: c.date }), late = D.get('tra-live');
-  return { times: (T || []).map(t => { const x = late?.[t.no]; return { t: t.dep + (x || 0), d: t.arr - t.dep, src: x != null ? '即時' : '時刻表', note: `${t.type}${t.no}${x ? `，誤點 ${x} 分` : ''}` } }).filter(t => t.t >= c.now).sort((a, b) => a.t - b.t), why: T ? '今天沒有車了' : '還沒拿到時刻表' };
+  const T = odTrains(D, l.o, l.to, c.date) || D.get('tra-od', { o: l.o, d: l.to, date: c.date }), late = D.get('tra-live');
+  return { times: (T || []).map(t => { const x = late?.[t.no]; return { t: t.dep + (x || 0), d: t.arr - t.dep, src: x != null ? '即時' : '時刻表', note: `${t.type}${t.no}${x ? `，誤點 ${x} 分` : ''}` } }).filter(t => t.t >= c.now).sort((a, b) => a.t - b.t), why: !T ? '還沒拿到時刻表' : T.length ? '今天沒有車了' : '沒有直達的班次' };
 }
 function board(D, l, ready, c) {
   const L = l.line ? metroTimes(D, l, c) : l.r ? busTimes(D, l, c) : l.o ? railTimes(D, l, c) : { times: [] };
-  const hit = L.times.find(x => x.t >= ready);
+  let hit = L.times.find(x => x.t >= ready);
+  // 只寫班距的時段：時段內抓班距的一半，還沒開始就等第一班
+  for (const b of L.bands || []) if (ready <= b.b) { const t = ready < b.a ? b.a : ready + Math.ceil(b.m / 2); if (!hit || t < hit.t) hit = { t, src: '時刻表', note: '時刻表', wait: ready < b.a ? 0 : 1 } }
   if (hit) return { ...hit, first: L.times[0] };
   if (L.any) return { t: ready + Math.ceil(L.any / 2), src: '推算', wait: 1, first: L.times[0] };
   return { why: L.why || '沒有班車了' };
@@ -435,9 +535,9 @@ function mixed(D, S, A, B, from, c, first = Infinity) {
 
 // 全部走法排好順序。最早到的幾種差不到 3 分鐘時，建議比較準、轉乘比較少的
 export function plan(D, S, A, B, from, c) {
-  const all = [...metroWays(D, A, B, S.max), ...busWays(D, A, B, S.max), ...railWays(D, A, B, S.max), ...foundWays(D, A, B)];
+  const all = [...metroWays(D, A, B, S.max), ...busWays(D, A, B, S.max, c), ...railWays(D, A, B, S.max), ...foundWays(D, A, B)];
   const seen = new Set(), rows = [], order = (a, b) => a.arr - b.arr || b.sure - a.sure;
-  const once = o => { const k = o.legs.length === 1 && o.legs[0].k === 'bus' ? 'bus' + o.legs[0].nm : o.legs.map(l => l.nm + bare(l.x) + bare(l.y)).join(); return !seen.has(k) && seen.add(k) };
+  const once = o => { const k = o.legs.length === 1 && o.legs[0].k === 'bus' ? 'bus' + busName(o.legs[0].r) : o.legs.map(l => l.nm + bare(l.x) + bare(l.y)).join(); return !seen.has(k) && seen.add(k) };
   for (const o of all) if (once(o)) rows.push(time(D, o, S, from, c));
   const foot = walk(A, B);
   if (foot <= Math.max(20, S.max)) rows.push({ key: 'walk', kind: '走路', kinds: [], nm: '走路', legs: [], w: foot, e: 0, arr: c.now + foot, leave: c.now, sure: 4, pm: 0, pinned: S.pin.includes('走路走路') });
@@ -450,11 +550,20 @@ export function plan(D, S, A, B, from, c) {
   return { all: rows, ok, best, far, none, off };
 }
 
+/* ---- 依地區載入：起點或終點 2 公里內有資料的檔案才載 ---- */
+const NEAR = 2000, KINDS = ['bus', 'sched', 'metro', 'tra'];
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+export const inBox = ([s, w, n, e], p, m = NEAR) => dist(p, { lat: clamp(p.lat, s, n), lng: clamp(p.lng, w, e) }) <= m;
+export function wantPacks(D, points) {
+  return (D.index || []).filter(k => KINDS.includes(k.kind) && !D.loaded.has(k.f) && k.box && points.some(p => p && inBox(k.box, p))
+    && !(k.kind === 'sched' && PRE[k.id] && !(D.open[k.id]?.fails >= 2))); // 雙北的班表只有公開檔掛掉才用得到
+}
+
 /* ---- 有直達或轉乘路線（或查過的走法要搭公車）的城市，才抓公開檔 ---- */
 export function busCities(D, S, A, B) {
   if (!S.ob || !A || !B) return [];
   const has = new Set([...busCandidates(D, A, B, S.max), ...S.om ? mixCandidates(D, A, B, S.max) : []].map(x => x.r.city).concat(...foundWays(D, A, B).flatMap(o => o.legs).filter(l => l.r).map(l => l.city)));
-  return CITY.filter(c => has.has(c));
+  return CITY.filter(c => has.has(c)); // 只有雙北有公開檔
 }
 
 /* ---- 還缺什麼要跟 TDX 拿的資料，依重要程度排 ---- */
@@ -464,7 +573,7 @@ export const LASTS = q => !['metro-live', 'bus-eta', 'tra-live', 'route'].includ
 // 路線清單一變就是另一份，所以抓多久了、要不要先等，都看整個城市的
 function cityRow(D, city) {
   let o;
-  for (const [k, r] of D.m) if (k.startsWith('bus-eta?') && k.includes('city=' + city)) o = { v: o?.v || r.v, got: Math.max(o?.got || 0, r.got || 0), bad: Math.max(o?.bad || 0, r.bad || 0) };
+  for (const [k, r] of D.m) if (etaOf(k) === city) o = { v: o?.v || r.v, got: Math.max(o?.got || 0, r.got || 0), bad: Math.max(o?.bad || 0, r.bad || 0) };
   return o;
 }
 export function needs(D, S, A, B, c) {
@@ -476,20 +585,20 @@ export function needs(D, S, A, B, c) {
   const N = network(D), found = foundWays(D, A, B).flatMap(o => o.legs);
   if (S.om || S.ot) {
     const legs = [...(S.om ? metroWays(D, A, B, S.max) : []), ...(S.ot ? railWays(D, A, B, S.max) : [])].flatMap(o => o.legs).concat(found).filter(l => l.line);
-    for (const sys of new Set(legs.map(l => N.st.get(l.xid).sys))) feeds.push(['metro-live', { sys }, 3]);
-    const no = legs.filter(l => !timetable(D, N.st.get(l.xid).sys, l.xid)).map(l => l.xid);
+    for (const sys of new Set(legs.map(l => N.st.get(l.xid).sys))) if (D.meta[sys]?.live !== false) feeds.push(['metro-live', { sys }, 3]);
+    const at = l => N.st.get(l.xid), no = legs.filter(l => !timetable(D, at(l).sys, at(l).code)).map(l => l.xid);
     for (const p of ttAsk(N, no)) want('metro-timetable', p, 7);
-    for (const l of legs) { const s = N.st.get(l.xid).sys, t = timetable(D, s, l.xid); if (t && !t.length) want('metro-frequency', { sys: s }, 10) }
+    for (const l of legs) { const { sys: s, code } = at(l), t = timetable(D, s, code); if (t && !t.length) want('metro-frequency', { sys: s }, 10) }
   }
-  if (S.ob) { // 公開檔連續抓不到兩次，那個城市改問 TDX
-    const down = CITY.filter(city => D.open[city]?.fails >= 2);
-    const legs = down.length ? [...busWays(D, A, B, S.max).flatMap(o => o.legs), ...found].filter(l => l.r) : [];
-    for (const city of down) { const r = [...new Set(legs.filter(l => l.city === city).map(l => PRE[city] + l.r.route))].slice(0, 12).sort(); if (r.length) feeds.push(['bus-eta', { city, routes: r.join() }, 5, cityRow(D, city)]) }
+  if (S.ob) { // 雙北公開檔連續抓不到兩次，那個城市改問 TDX；其他地方本來就問 TDX，公路客運合成一次
+    const far = busAreas(D).filter(city => !PRE[city]), from = [...CITY.filter(city => D.open[city]?.fails >= 2), ...far];
+    const legs = from.length ? [...busWays(D, A, B, S.max, c).flatMap(o => o.legs), ...found, ...far.length && S.om ? mixCandidates(D, A, B, S.max) : []].filter(l => l.r) : [];
+    for (const city of new Set(from.map(tdxCity))) { const r = [...new Set(legs.filter(l => tdxCity(l.r.city) === city).map(l => (PRE[city] || '') + l.r.route))].slice(0, 12).sort(); if (r.length) feeds.push(['bus-eta', { city, routes: r.join() }, 5, cityRow(D, city)]) }
   }
   if (S.ot) {
     want('tra-station', {}, 8);
     const pairs = new Map([...railPairs(D, A, B, S.max).map(o => [o.a.id, o.b.id]), ...found.filter(l => l.o).map(l => [l.o, l.to])].map(x => [x.join(), x]));
-    for (const [o, d] of pairs.values()) want('tra-od', { o, d, date: c.date }, 9);
+    for (const [o, d] of pairs.values()) if (!odTrains(D, o, d, c.date)) want('tra-od', { o, d, date: c.date }, 9);
     if (pairs.size) feeds.push(['tra-live', {}, 9]);
   }
   const rows = feeds.map(([q, p, , r = D.row(q, p)]) => r), n = rows.filter(r => !r?.v?.dead).length;

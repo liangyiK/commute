@@ -14,8 +14,11 @@ const ids = (v, max) => {
 const num = (v, lo, hi) => { const n = Number(v); return v && n >= lo && n <= hi ? n : bad('數字不對') };
 const point = v => { const [a, b] = String(v || '').split(','); return num(a, 21, 26.5).toFixed(4) + ',' + num(b, 118, 123).toFixed(4) };
 const anyOf = (f, a) => a.map(x => `${f} eq '${x}'`).join(' or ');
-const sys = p => one(p.sys, ['TRTC', 'NTMC']);
-const city = p => one(p.city, ['Taipei', 'NewTaipei']);
+const SYSTEMS = ['TRTC', 'NTMC', 'KRTC', 'KLRT', 'TYMC', 'TMRT', 'NTDLRT', 'NTALRT', 'NTRT', 'TRTCMG'];
+const COUNTIES = ['Taipei', 'NewTaipei', 'Taoyuan', 'Taichung', 'Tainan', 'Kaohsiung', 'Keelung', 'Hsinchu', 'HsinchuCounty', 'MiaoliCounty', 'ChanghuaCounty', 'NantouCounty', 'YunlinCounty', 'ChiayiCounty', 'Chiayi', 'PingtungCounty', 'YilanCounty', 'HualienCounty', 'TaitungCounty', 'KinmenCounty', 'PenghuCounty', 'LienchiangCounty'];
+const sys = p => one(p.sys, SYSTEMS);
+// 公路客運是另一個端點。兩種路徑都是從白名單組出來的，網址裡的字不會直接放進路徑
+const buses = p => { const c = one(p.city, [...COUNTIES, 'InterCity']); return c === 'InterCity' ? c : 'City/' + c };
 
 // 只開放這幾種查詢，其他路徑一律拒絕，免得別人拿這個網址當成通用的 TDX 入口
 const metro = (name, ttl) => p => ({ path: `/api/basic/v2/Rail/Metro/${name}/${sys(p)}`, ttl });
@@ -26,7 +29,7 @@ export const QUERIES = {
   'metro-frequency': metro('Frequency', 7 * DAY),
   'metro-timetable': p => ({ ...metro('StationTimeTable', DAY)(p), q: { $filter: anyOf('StationID', ids(p.ids, 12)) } }),
   'metro-live': p => ({ ...metro('LiveBoard', LIVE)(p), select: 'LineID,StationID,StationName,TripHeadSign,DestinationStationID,DestinationStationName,ServiceStatus,EstimateTime,SrcUpdateTime,UpdateTime' }),
-  'bus-eta': p => ({ path: `/api/basic/v2/Bus/EstimatedTimeOfArrival/City/${city(p)}`, ttl: LIVE, q: { $filter: anyOf('RouteUID', ids(p.routes, 12)) } }),
+  'bus-eta': p => ({ path: `/api/basic/v2/Bus/EstimatedTimeOfArrival/${buses(p)}`, ttl: LIVE, q: { $filter: anyOf('RouteUID', ids(p.routes, 12)) } }),
   'tra-station': () => ({ path: '/api/basic/v3/Rail/TRA/Station', ttl: 7 * DAY }),
   'tra-od': p => ({ path: `/api/basic/v3/Rail/TRA/DailyTrainTimetable/OD/${ids(p.o, 1)[0]}/to/${ids(p.d, 1)[0]}/${/^\d{4}-\d\d-\d\d$/.test(p.date || '') ? p.date : bad('日期不對')}`, ttl: DAY / 4 }),
   'tra-live': () => ({ path: '/api/basic/v3/Rail/TRA/TrainLiveBoard', ttl: LIVE }),

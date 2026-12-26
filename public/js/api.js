@@ -33,12 +33,34 @@ export async function local(name) {
   return r.json();
 }
 const busKey = city => new Request(location.origin + '/_bus/' + city);
+// 手機裡存的雙北站牌比較新就蓋過內建的
+async function savedStops(D, city) {
+  try { const j = await (await (await caches.open(BUS)).match(busKey(city)))?.json(); if (j && j.at > (D.bus[city]?.at || 0)) D.stops(j) } catch {}
+}
+// 載目錄裡的幾個檔。載不到的記下時間，晚一點再試
+export async function loadPacks(D, list, now = Date.now()) {
+  await Promise.all(list.map(async k => {
+    try {
+      if (!/^[A-Za-z0-9_-]+$/.test(k.f)) throw new Error('檔名不對');
+      D.pack(k, await local(k.f));
+      if (k.kind === 'bus' && CITY.includes(k.id)) await savedStops(D, k.id);
+      D.loaded.add(k.f); D.failed.delete(k.f);
+    } catch { D.failed.set(k.f, now) }
+  }));
+}
 // 開網頁時：先放內建資料，再把存過的放回來（超過三週的丟掉），手機裡比較新的站牌蓋過內建的
+// 有目錄（index.json）時，公車、捷運、臺鐵的檔案等知道起點終點再載；沒有目錄就照舊載雙北的
 export async function load(D) {
+  let index = null;
   await Promise.all([
     local('rail').then(j => { for (const x of j.items) D.keep(x.q, x.p, x.v, j.at) }),
     local('days').then(j => D.calendar(j)),
+    local('index').then(j => { if (Array.isArray(j.packs) && j.packs.length) index = j.packs }),
+  ].map(x => x.catch(() => {})));
+  D.index = index;
+  if (!index) await Promise.all([
     ...CITY.map(c => local('bus-' + c).then(j => D.stops(j))),
+    local('tra').then(j => D.rail(j)),
   ].map(x => x.catch(() => {})));
   try {
     const box = await caches.open(BOX);
@@ -49,15 +71,12 @@ export async function load(D) {
       try { D.put(q, p, await x.json(), when) } catch { await box.delete(r) }
     }));
   } catch {}
-  try {
-    const box = await caches.open(BUS);
-    for (const c of CITY) try { const j = await (await box.match(busKey(c)))?.json(); if (j && j.at > (D.bus[c]?.at || 0)) D.stops(j) } catch {}
-  } catch {}
+  if (!index) for (const c of CITY) await savedStops(D, c);
 }
 // 站牌超過 30 天就在背景從公開檔更新，一天最多試一次，失敗就沿用舊的
 let wiped = 0;
 export async function refreshStops(D, now = Date.now()) {
-  const old = CITY.filter(c => now - (D.bus[c]?.at || 0) > OLD), before = wiped;
+  const old = CITY.filter(c => (!D.index || D.bus[c]) && now - (D.bus[c]?.at || 0) > OLD), before = wiped; // 有目錄時，沒用到的城市不更新
   if (!old.length) return;
   try { if (now - Number(localStorage.getItem(TRY)) < 864e5) return; localStorage.setItem(TRY, now) } catch { return }
   await Promise.all(old.map(async city => {

@@ -15,7 +15,8 @@ function browser() {
   globalThis.caches = { open: async n => { if (!boxes.has(n)) boxes.set(n, new Map()); const b = boxes.get(n); return { put: async (r, res) => b.set(r.url, { r, res }), match: async r => b.get(r.url)?.res.clone(), keys: async () => [...b.values()].map(x => x.r), delete: async r => b.delete(r.url) } }, delete: async n => boxes.delete(n) };
   return boxes;
 }
-const files = async path => new Response(read(String(path)));
+// 這幾個測試看的是沒有資料目錄時的做法，就算倉庫裡已經有 index.json 也當作沒有
+const files = async path => /data\/(index|tra)\.json$/.test(String(path)) ? new Response('', { status: 404 }) : new Response(read(String(path)));
 
 test('啟動時載入內建資料；某個檔載不到，其他照樣可用', async t => {
   browser();

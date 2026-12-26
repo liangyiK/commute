@@ -49,8 +49,8 @@ test('到站倒數用公開檔，後面的班次從上游推算', () => {
 
 test('R01 接回淡水信義線，往信義方向有時刻表', () => {
   const D = sample(), N = network(D);
-  assert.ok(N.of.get('R01')?.length);
-  assert.ok(N.of.get('R01').every(q => q.run.length === q.ids.length - 1 && q.stop.length === q.run.length));
+  assert.ok(N.of.get('TRTC:R01')?.length);
+  assert.ok(N.of.get('TRTC:R01').every(q => q.run.length === q.ids.length - 1 && q.stop.length === q.run.length));
   assert.ok(!D.get('metro-s2s', { sys: 'TRTC' }).some(q => q.ids.includes('R01')), '不可改到原始資料');
   const v = plan(D, { ...S, ob: false, ot: false }, { lat: 24.9829, lng: 121.5414 }, { lat: 25.0330, lng: 121.5637 }, 'x', c);
   const leg = v.all.flatMap(o => o.legs || []).find(l => l.line === 'R');
