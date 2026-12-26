@@ -15,7 +15,9 @@ const pic = id => ({ loc: 'loc', home: 'home', work: 'work' })[id] || 'place';
 const mic = { 捷運: 'metro', 公車: 'bus', 臺鐵: 'rail', 走路: 'walk' }, lic = { metro: 'metro', bus: 'bus', rail: 'rail' };
 const NAME = { home: '家', work: '公司', loc: '目前位置' };
 const place = id => { const p = id === 'loc' ? me : id === 'tmp' ? S.tmp : S.spots[id]; return { id, n: NAME[id] || p?.n || '地圖上的位置', at: p && Number.isFinite(p.lat) ? { lat: p.lat, lng: p.lng } : null } };
-const station = p => { let b = null; for (const s of network(D).all) { const m = dist(p, s); if (m < (b?.m ?? 1500)) b = { m, n: s.name } } return b ? b.n : '' };
+// 捷運站加上臺鐵站；同名的只留捷運站
+const stations = () => { const M = network(D).all, had = new Set(M.map(s => bare(s.name))); return [...M, ...(D.get('tra-station') || []).filter(s => !had.has(bare(s.name)))] };
+const station = p => { let b = null; for (const s of stations()) { const m = dist(p, s); if (m < (b?.m ?? 1500)) b = { m, n: s.name } } return b ? b.n : '' };
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(S)) } catch {} };
 const fromKey = () => S.from === 'loc' && me ? me.lat.toFixed(3) + ',' + me.lng.toFixed(3) : S.from;
 
@@ -143,7 +145,7 @@ function choose(id) {
 /* ---- 地圖 ---- */
 let map = null, spot = null, lib = null;
 const center = () => map ? (({ lat, lng }) => ({ lat, lng }))(map.getCenter()) : spot;
-const show = () => { const p = center(), n = p && station(p); $('where').textContent = p ? n ? `圖釘在${n}站附近，直線 ${Math.round(dist(p, network(D).all.find(s => s.name === n)))} 公尺` : '拖動地圖，把圖釘對準位置' : '' };
+const show = () => { const p = center(), n = p && station(p); $('where').textContent = p ? n ? `圖釘在${n.replace(/站$/, "")}站附近，直線 ${Math.round(dist(p, stations().find(s => s.name === n)))} 公尺` : '拖動地圖，把圖釘對準位置' : '' };
 const move = (p, z) => { spot = p; map?.setView([p.lat, p.lng], z || 17); show() };
 const getLib = () => lib ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'vendor/leaflet.js'; s.onload = ok; s.onerror = () => { lib = null; no() }; document.head.append(s) });
 async function edit(id) {
@@ -151,10 +153,10 @@ async function edit(id) {
   const isNew = id === 'new', own = !isNew && id !== 'home' && id !== 'work', p = isNew ? null : place(id).at;
   $('dmt').textContent = isNew ? '選一個地方' : place(id).n + '在哪裡';
   $('nmbox').hidden = !(isNew || own); $('nm').value = own ? place(id).n : ''; $('kill').hidden = !own; $('sq').value = '';
-  const names = () => { $('sts').innerHTML = [...new Set(network(D).all.map(s => s.name))].map(n => `<option value="${esc(n)}">`).join('') };
+  const names = () => { $('sts').innerHTML = [...new Set(stations().map(s => s.name))].map(n => `<option value="${esc(n)}">`).join('') };
   names();
-  // 要能跳到任何一個捷運站，選地點時把全部系統的捷運檔都載進來
-  const lack = (D.index || []).filter(k => k.kind === 'metro' && !D.loaded.has(k.f));
+  // 要能跳到任何一個車站，選地點時把全部的捷運檔和臺鐵檔都載進來
+  const lack = (D.index || []).filter(k => (k.kind === 'metro' || k.kind === 'tra') && !D.loaded.has(k.f));
   if (lack.length) loadPacks(D, lack).then(() => { names(); show() });
   spot = p || me || place('home').at || place('work').at || { lat: 25.0478, lng: 121.5170 };
   $('dm').showModal(); show();
@@ -165,11 +167,11 @@ async function edit(id) {
       map.attributionControl.setPrefix(false);
       let layer = 'EMAP';
       const tiles = window.L.tileLayer('https://wmts.nlsc.gov.tw/wmts/{layer}/default/GoogleMapsCompatible/{z}/{y}/{x}', { layer, maxZoom: 19, attribution: '地圖：國土測繪中心' }).addTo(map);
-      tiles.on('tileerror', () => { if (layer === 'EMAP') { layer = tiles.options.layer = 'EMAP5_OPENDATA'; tiles.redraw() } else $('where').textContent = '地圖載不出來，可以改用現在的位置或捷運站名。' });
+      tiles.on('tileerror', () => { if (layer === 'EMAP') { layer = tiles.options.layer = 'EMAP5_OPENDATA'; tiles.redraw() } else $('where').textContent = '地圖載不出來，可以改用現在的位置或車站名。' });
       map.on('moveend', show);
     }
     map.invalidateSize(); move(spot, p ? 17 : 15);
-  } catch { $('where').textContent = '地圖載不出來，可以改用現在的位置或捷運站名。' }
+  } catch { $('where').textContent = '地圖載不出來，可以改用現在的位置或車站名。' }
 }
 function store() {
   const p = center(), n = $('nm').value.trim(); if (!p) return;
@@ -202,8 +204,8 @@ $('list').onclick = e => {
   $('list').querySelector(q)?.focus({ preventScroll: true });
 };
 $('places').onclick = e => { const b = e.target.closest('button'); if (!b) return; b.dataset.edit ? edit(b.dataset.edit) : choose(b.dataset.p) };
-$('sq').oninput = e => { const s = network(D).all.find(x => x.name === e.target.value.trim().replace(/站$/, '') || x.name === e.target.value.trim()); if (s) move({ lat: s.lat, lng: s.lng }, 17) };
-$('here').onclick = async () => { $('where').textContent = '正在找你的位置'; try { move(await where(), 18) } catch { $('where').textContent = '抓不到現在的位置，可以拖動地圖或輸入捷運站名。' } };
+$('sq').oninput = e => { const v = bare(e.target.value.trim()), s = v && stations().find(x => [v, v.replace(/站$/, ''), v.replace(/(火車|車)站$/, '')].includes(bare(x.name))); if (s) move({ lat: s.lat, lng: s.lng }, 17) };
+$('here').onclick = async () => { $('where').textContent = '正在找你的位置'; try { move(await where(), 18) } catch { $('where').textContent = '抓不到現在的位置，可以拖動地圖或輸入車站名。' } };
 $('save').onclick = store;
 $('kill').onclick = () => { const id = editing; delete S.spots[id]; if (S.to === id) S.to = S.from === 'work' ? 'home' : 'work'; if (S.from === id) S.from = other(S.to); $('dm').close(); if ($('dp').open) rowsFor(); redo() };
 $('oloc').onchange = e => { e.target.checked ? locOn() : locOff(); redo() };
