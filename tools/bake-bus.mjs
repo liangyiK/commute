@@ -28,8 +28,14 @@ const CITIES = [
 ];
 export const ALL = [...CITIES.map(c => c[0]), 'InterCity'];
 const OPEN = ['Taipei', 'NewTaipei']; // 站牌走免金鑰公開檔的城市
-// 全部做時的順序：人多的先做，流量不夠時停在比較不急的地方
-const ORDER = ['Taipei', 'NewTaipei', 'Taoyuan', 'Taichung', 'Tainan', 'Kaohsiung', 'InterCity', ...CITIES.map(c => c[0]).slice(6)];
+// 順序：常用的先做，其餘從最久沒更新的開始（還沒做過的最前面），流量不夠時下一輪會接著做，不會每次停在同一個縣市
+const FIRST = ['Kaohsiung', 'PingtungCounty', 'InterCity'];
+const ORDER = [...FIRST, 'Taipei', 'NewTaipei', 'Taoyuan', 'Taichung', 'Tainan', ...CITIES.map(c => c[0]).slice(6).filter(c => !FIRST.includes(c))];
+export async function inOrder(want, read) {
+  const at = new Map();
+  for (const c of want) at.set(c, FIRST.includes(c) ? -1 : (await read(`sched-${c}.json`))?.at || 0);
+  return ORDER.filter(c => want.includes(c)).sort((a, b) => at.get(a) - at.get(b));
+}
 
 const E5 = 1e5, CALLS = 1500, MB150 = 150e6; // 1 點 = 1,500 次，或 150 MB
 const RESERVE = 10e6; // 下一次回應多大事先不知道，至少留這麼多
@@ -304,7 +310,7 @@ export async function bake({ want = ALL, max = 1, get = tdx, usage = used, io = 
     for (const [id, list, box] of ok) await saveSched(id, box, perFile.get(id), bySub(new Map(list.map(o => [o.sub, o]))));
   }
 
-  const queue = ORDER.filter(c => want.includes(c));
+  const queue = await inOrder(want, io.read);
   for (const city of queue) {
     if (stopped) { left.push(city); continue }
     const before = spent();

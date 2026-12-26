@@ -1,7 +1,7 @@
 // 公車打包工具。全部是照欄位表做的小型假資料，不連網路，也不寫進 public/data。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALL, bake, readStops, packBus, packRuns, bySub, byOpen, splitInterCity, weekMask, readArgs, pathOf, points } from '../tools/bake-bus.mjs';
+import { ALL, bake, readStops, packBus, packRuns, bySub, byOpen, splitInterCity, weekMask, readArgs, pathOf, points, inOrder } from '../tools/bake-bus.mjs';
 
 const name = s => ({ Zh_tw: s, En: s });
 const stop = (uid, seq, lat, lng, county) => ({ StopUID: uid, StopName: name('站' + uid), StopSequence: seq, StopPosition: { PositionLat: lat, PositionLon: lng }, LocationCityCode: county });
@@ -182,9 +182,9 @@ test('流量快到上限就停下，列出還沒做的', async () => {
   const r = await bake({ ...w.opt, want: ['Kaohsiung', 'PingtungCounty', 'InterCity'] });
   assert.equal(r.stopped, true);
   assert.equal(w.asked.length, 2);
-  assert.deepEqual(r.left, ['InterCity', 'PingtungCounty']);
+  assert.deepEqual(r.left, ['PingtungCounty', 'InterCity']);
   assert.ok(r.points <= 1);
-  assert.ok(w.logs.some(s => s.includes('node tools/bake-bus.mjs InterCity PingtungCounty')));
+  assert.ok(w.logs.some(s => s.includes('node tools/bake-bus.mjs PingtungCounty InterCity')));
 });
 
 test('站牌抓完才發現快到上限：站牌保留，班表下次做', async () => {
@@ -202,4 +202,12 @@ test('參數和點數', () => {
   assert.throws(() => readArgs(['kaohsiung']), /看不懂/);
   assert.throws(() => readArgs(['--max-points=x']));
   assert.equal(points({ calls: 1500, bytes: 150e6 }), 2);
+});
+
+test('順序：高雄、屏東、公路客運最先，其餘沒做過的先做，再來是最久沒更新的', async () => {
+  const at = { Taipei: 300, NewTaipei: 100, Kaohsiung: 900, Taichung: 200 };
+  const read = async f => { const v = at[f.slice(6, -5)]; return v ? { at: v } : null };
+  assert.deepEqual(await inOrder(ALL.filter(c => ['Taipei', 'NewTaipei', 'Taichung', 'Tainan', 'Kaohsiung', 'PingtungCounty', 'InterCity', 'Keelung'].includes(c)), read),
+    ['Kaohsiung', 'PingtungCounty', 'InterCity', 'Tainan', 'Keelung', 'NewTaipei', 'Taichung', 'Taipei']);
+  assert.equal(new Set(await inOrder(ALL, async () => null)).size, ALL.length);
 });
