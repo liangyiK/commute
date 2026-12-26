@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run, bakeSystem, estimate, worse, SYSTEMS, NEUTRAL } from '../tools/bake-metro.mjs';
+import { run, bakeSystem, estimate, worse, SYSTEMS, NEUTRAL, fromPairs } from '../tools/bake-metro.mjs';
 
 const name = s => ({ Zh_tw: s, En: s });
 // 沿經線每站約 1.1 公里
@@ -105,7 +105,7 @@ test('沒有金鑰又沒有原始檔：跳過，什麼都不寫', async t => {
   await assert.rejects(run(['XXX'], { rawDir, outDir }), /不認得/);
 });
 
-test('有金鑰：十個系統都打包得出來，欄位挑不到就改拿全部，一個失敗不影響其他', async t => {
+test('有金鑰：九個系統都打包得出來，欄位挑不到就改拿全部，一個失敗不影響其他', async t => {
   const rawDir = await temp(t), outDir = await temp(t), asked = [];
   const ids = ['K1', 'K2', 'K3'];
   const ask = async (path, q) => {
@@ -113,12 +113,12 @@ test('有金鑰：十個系統都打包得出來，欄位挑不到就改拿全�
     asked.push([kind, sys, !!q]);
     if (kind === 'StationTimeTable' && q) throw new Error(path + ' 失敗，代碼 400');
     if (kind === 'LineTransfer') throw new Error(path + ' 失敗，代碼 404');
-    if (sys === 'NTRT' && kind === 'Station') throw new Error(path + ' 失敗，代碼 500');
+    if (sys === 'NTALRT' && kind === 'Station') throw new Error(path + ' 失敗，代碼 500');
     return { Station: stations(ids), S2STravelTime: [s2s('K', ids)], Frequency: [freq('K')], StationTimeTable: [times('K1', 'K3')], StationOfRoute: [order('K', ids)] }[kind];
   };
   const r = await run([], { rawDir, outDir, env: { TDX_ID: 'a', TDX_SECRET: 'b' }, ask, log: () => {} });
-  assert.deepEqual(r.failed, ['NTRT']);
-  assert.equal(r.done.length, 9);
+  assert.deepEqual(r.failed, ['NTALRT']);
+  assert.equal(r.done.length, 8);
   assert.ok(asked.some(([k, , q]) => k === 'StationTimeTable' && !q));
   assert.ok(!asked.some(([k, s]) => k === 'StationTimeTable' && s === 'TMRT'), '不支援的端點不問');
   assert.ok(!asked.some(([k, s]) => k === 'StationOfRoute' && s === 'KRTC'), '站間時間齊全就不拿站序');
@@ -139,11 +139,22 @@ test('原始檔優先，--fresh 才重新抓；變少時舊檔不動', async t =
   assert.equal(await readFile(join(outDir, 'metro-TMRT.json'), 'utf8'), before);
 });
 
-test('提交的北捷、新北捷運檔和 rail.json 內容一致', async () => {
+test('用倉庫裡的原始檔打包北捷、新北捷運，和 rail.json 內容一致', async t => {
+  const outDir = await temp(t);
+  await run(['TRTC', 'NTMC'], { outDir, env: {}, ask: () => assert.fail('不該向 TDX 要'), log: () => {} });
   const read = async f => JSON.parse(await readFile(new URL('../public/data/' + f, import.meta.url), 'utf8'));
   const rail = await read('rail.json');
   for (const sys of ['TRTC', 'NTMC']) {
-    const pack = await read(`metro-${sys}.json`);
+    const pack = JSON.parse(await readFile(join(outDir, `metro-${sys}.json`), 'utf8'));
     for (const { q, v } of pack.items) assert.deepEqual(v, rail.items.find(i => i.q === q && i.p.sys === sys).v, sys + ' ' + q);
   }
+});
+
+test('站間時間列的是任兩站時，只留相鄰站，直達車的站序不收', () => {
+  const at = { A1: 0, A2: 120, A3: 300, A4: 390 }, ids = Object.keys(at), pairs = [];
+  for (const [i, a] of ids.entries()) for (const b of ids.slice(i + 1)) pairs.push({ line: 'A', ids: [a, b], run: [at[b] - at[a]], stop: [30] });
+  const seq = (...x) => ({ line: 'A', ids: x, run: x.slice(1).map(() => 999), stop: x.slice(1).map(() => 25) });
+  assert.deepEqual(fromPairs(pairs, [seq('A1', 'A2', 'A3', 'A4'), seq('A1', 'A3')]), [{ line: 'A', ids, run: [120, 180, 90], stop: [30, 30, 30] }]);
+  assert.deepEqual(fromPairs(pairs, [seq('A4', 'A3', 'A2')])[0].run, [90, 180]);
+  assert.deepEqual(fromPairs(pairs, [seq('A3', 'A4', 'A5')])[0].run, [90, 999]);
 });

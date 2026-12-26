@@ -1,5 +1,5 @@
 // 打包捷運和輕軌：每個系統一個 public/data/metro-{系統}.json，格式見 docs/全台分工.md。
-// 用法：node tools/bake-metro.mjs（十個系統）、node tools/bake-metro.mjs KRTC TMRT（只做這幾個）
+// 用法：node tools/bake-metro.mjs（九個系統）、node tools/bake-metro.mjs KRTC TMRT（只做這幾個）
 //       加上 --fresh 會不看 tools/raw，全部重新向 TDX 要（每月更新時用得到）
 // tools/raw 有原始回應就用原始回應，沒有才向 TDX 要（要金鑰）。抓回來的原始回應不存檔。
 // 沒有金鑰、原始檔又不齊的系統會跳過，舊檔不動。
@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PARSE, dist } from '../public/js/core.js';
 import { tdx, used, hasKey } from './tdx.mjs';
 
-export const SYSTEMS = ['TRTC', 'NTMC', 'KRTC', 'KLRT', 'TYMC', 'TMRT', 'NTDLRT', 'NTALRT', 'NTRT', 'TRTCMG'];
+export const SYSTEMS = ['TRTC', 'NTMC', 'KRTC', 'KLRT', 'TYMC', 'TMRT', 'NTDLRT', 'NTALRT', 'TRTCMG']; // NTRT 是淡海加安坑輕軌的合併版，一起收會重複
 // 各端點支援哪些系統（TDX 官方定義，2026-12-25）。路網轉乘沒有列出來，每個系統都問，沒有就留空
 const HAS = {
   s2s: ['TRTC', 'KRTC', 'TYMC', 'KLRT', 'TMRT', 'NTMC'],
@@ -119,6 +119,15 @@ function patches(stations, seqs, estimated) {
   return out;
 }
 
+// 高雄輕軌、機場捷運的站間時間列的是任兩站，不是只有相鄰站。相鄰關係改用官方站序，時間用 TDX 給的，沒給的才用估的
+// 只停部分車站的路線（直達車）不收，不然會被當成每站都停
+export function fromPairs(seqs, order) {
+  const time = new Map(), sets = order.map(q => new Set(q.ids));
+  for (const q of seqs) q.run.forEach((run, i) => { for (const k of [q.ids[i] + '|' + q.ids[i + 1], q.ids[i + 1] + '|' + q.ids[i]]) if (!(time.get(k)?.run <= run)) time.set(k, { run, stop: q.stop[i] }) });
+  return order.filter((q, i) => !order.some((p, j) => p.line === q.line && sets[j].size > sets[i].size && q.ids.every(id => sets[j].has(id))))
+    .map(q => { const at = q.run.map((_, i) => time.get(q.ids[i] + '|' + q.ids[i + 1])); return { line: q.line, ids: q.ids, run: q.run.map((r, i) => at[i]?.run ?? r), stop: q.stop.map((v, i) => at[i]?.stop ?? v) } });
+}
+
 // 環狀線：網站用陣列裡的前後位置算車程，跨過接縫會繞遠路。多放一份從半圈處起頭的路段
 function loops(sys, stations, seqs) {
   const st = new Map(stations.map(s => [s.id, s]));
@@ -154,6 +163,12 @@ export async function bakeSystem(sys, read, now = Date.now()) {
   const timetable = HAS.timetable.includes(sys) ? await get('timetable') : [];
   if (lack.length) return { skip: '缺 ' + lack.join('、') };
 
+  if (s2s.length > station.length) {
+    const routes = await read('stationofroute');
+    s2s = fromPairs(s2s, routes === null ? [] : estimate(sys, station, routes));
+    if (!s2s.length) throw new Error('站間時間列的是任兩站，又沒有站序可以對照');
+    notes.push('站間時間原本是任兩站的，已用站序挑出相鄰站');
+  }
   if (!s2s.length || uncovered(station, extendEnds(sys, station, s2s)).length) {
     const routes = await read('stationofroute'), estimated = routes === null ? [] : estimate(sys, station, routes);
     if (!s2s.length) {
@@ -168,6 +183,7 @@ export async function bakeSystem(sys, read, now = Date.now()) {
     if (left.length) notes.push('這些站不在任何路段裡：' + left.map(s => s.id).join('、'));
   }
   s2s = loops(sys, station, s2s);
+  if (s2s.length > station.length) throw new Error(`路段（${s2s.length}）比車站（${station.length}）還多，不正常`);
 
   const named = new Map(rows(transferRaw, 'LineTransfers').map(r => [r.FromLineID, r.FromLineName?.Zh_tw]));
   const lines = {};
