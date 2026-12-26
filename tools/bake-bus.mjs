@@ -31,14 +31,15 @@ const OPEN = ['Taipei', 'NewTaipei']; // 站牌走免金鑰公開檔的城市
 // 順序：常用的先做，其餘從最久沒更新的開始（還沒做過的最前面），流量不夠時下一輪會接著做，不會每次停在同一個縣市
 const FIRST = ['Kaohsiung', 'PingtungCounty', 'InterCity'];
 const ORDER = [...FIRST, 'Taipei', 'NewTaipei', 'Taoyuan', 'Taichung', 'Tainan', ...CITIES.map(c => c[0]).slice(6).filter(c => !FIRST.includes(c))];
-export async function inOrder(want, read) {
-  const at = new Map();
-  for (const c of want) at.set(c, FIRST.includes(c) ? -1 : (await read(`sched-${c}.json`))?.at || 0);
-  return ORDER.filter(c => want.includes(c)).sort((a, b) => at.get(a) - at.get(b));
+export async function inOrder(want, read, since = Infinity) {
+  const at = new Map(), rank = c => FIRST.includes(c) ? -1 : at.get(c);
+  for (const c of want) at.set(c, (await read(`sched-${c === 'InterCity' ? 'InterCity-Kaohsiung' : c}.json`))?.at || 0);
+  return ORDER.filter(c => want.includes(c) && at.get(c) < since).sort((a, b) => rank(a) - rank(b));
 }
 
 const E5 = 1e5, CALLS = 1500, MB150 = 150e6; // 1 點 = 1,500 次，或 150 MB
-const RESERVE = 10e6; // 下一次回應多大事先不知道，至少留這麼多
+const RESERVE = 10e6, INTER = 80e6; // 下一次回應多大事先不知道，至少留這麼多。公路客運的班表 2026 年 12 月約 78 MB
+const FRESH = 20 * 864e5; // 沒指定縣市時，20 天內更新過的不重抓，一個月分幾次跑才補得齊
 export const points = u => u.calls / CALLS + u.bytes / MB150;
 
 const SELECT = {
@@ -236,15 +237,16 @@ export const cached = (get, dir = new URL('tools/raw/', root)) => async (path, q
   return rows;
 };
 
-export async function bake({ want = ALL, max = 1, get = tdx, usage = used, io = disk, log = console.log, now = Date.now } = {}) {
+export async function bake({ want = ALL, max = 1, fresh = 0, get = tdx, usage = used, io = disk, log = console.log, now = Date.now } = {}) {
   const start = { ...usage }, done = [], failed = [], left = [];
-  let biggest = 0, stopped = false;
+  const biggest = { city: RESERVE, inter: INTER }; // 分開記，不然抓完公路客運就以為每個縣市都那麼大
+  let stopped = false;
   const spent = () => ({ calls: usage.calls - start.calls, bytes: usage.bytes - start.bytes });
   const fetchRows = async (path, select) => {
-    const s = spent(), reserve = Math.max(RESERVE, biggest);
+    const s = spent(), kind = path.endsWith('/InterCity') ? 'inter' : 'city', reserve = biggest[kind];
     if (points({ calls: s.calls + 1, bytes: s.bytes + reserve }) > max) throw new OverBudget();
     const before = usage.bytes, rows = await get(path, { $select: select });
-    biggest = Math.max(biggest, usage.bytes - before);
+    biggest[kind] = Math.max(biggest[kind], usage.bytes - before);
     if (!Array.isArray(rows)) throw new Error(`${path} 回傳的不是陣列`);
     return rows;
   };
@@ -310,7 +312,7 @@ export async function bake({ want = ALL, max = 1, get = tdx, usage = used, io = 
     for (const [id, list, box] of ok) await saveSched(id, box, perFile.get(id), bySub(new Map(list.map(o => [o.sub, o]))));
   }
 
-  const queue = await inOrder(want, io.read);
+  const queue = await inOrder(want, io.read, fresh ? now() - fresh : Infinity);
   for (const city of queue) {
     if (stopped) { left.push(city); continue }
     const before = spent();
@@ -347,7 +349,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   try {
     const { want, max, raw } = readArgs(process.argv.slice(2));
     if (!raw && !hasKey()) throw new Error('沒有 TDX 金鑰，請先設定環境變數 TDX_ID 和 TDX_SECRET');
-    const r = await bake({ want, max, get: raw ? cached(tdx) : tdx });
+    const r = await bake({ want, max, fresh: want === ALL ? FRESH : 0, get: raw ? cached(tdx) : tdx });
     if (r.failed.length || r.stopped) process.exitCode = 1;
   } catch (e) { console.error('失敗：' + e.message); process.exitCode = 1 }
 }

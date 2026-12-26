@@ -210,4 +210,14 @@ test('順序：高雄、屏東、公路客運最先，其餘沒做過的先做�
   assert.deepEqual(await inOrder(ALL.filter(c => ['Taipei', 'NewTaipei', 'Taichung', 'Tainan', 'Kaohsiung', 'PingtungCounty', 'InterCity', 'Keelung'].includes(c)), read),
     ['Kaohsiung', 'PingtungCounty', 'InterCity', 'Tainan', 'Keelung', 'NewTaipei', 'Taichung', 'Taipei']);
   assert.equal(new Set(await inOrder(ALL, async () => null)).size, ALL.length);
+  assert.deepEqual(await inOrder(['Taipei', 'NewTaipei', 'Kaohsiung', 'Tainan'], read, 250), ['Tainan', 'NewTaipei'], '最近更新過的跳過，高雄也一樣');
+});
+
+test('公路客運很大，不影響縣市的流量估算；最近更新過的不再抓', async () => {
+  const w = world(REPLIES, {}, path => path.endsWith('/InterCity') ? 40e6 : 1e6);
+  const r = await bake({ ...w.opt, want: ['InterCity', 'PingtungCounty', 'Kaohsiung', 'Tainan', 'Taichung'] });
+  assert.equal(r.stopped, false); assert.deepEqual(r.left, []);
+  const n = w.asked.length;
+  await bake({ ...w.opt, want: ['Kaohsiung', 'PingtungCounty'], fresh: 1000, now: () => 500 });
+  assert.equal(w.asked.length, n);
 });
