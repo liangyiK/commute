@@ -1,5 +1,5 @@
-import { esc, hm, by, bare, dist, clock, Data, plan, needs, network, foundFor, LASTS } from './core.js';
-import { ask, openEta, load, save, wipe, refreshStops, getPass, setPass } from './api.js';
+import { esc, hm, by, bare, dist, clock, Data, plan, needs, network, foundFor, busAreas, CITY, LASTS } from './core.js';
+import { ask, openEta, load, loadPacks, save, wipe, refreshStops, getPass, setPass } from './api.js';
 import { feeder } from './feed.js';
 import { paint } from './scene.js';
 
@@ -22,6 +22,7 @@ const fromKey = () => S.from === 'loc' && me ? me.lat.toFixed(3) + ',' + me.lng.
 /* ---- 抓資料：什麼時候抓什麼寫在 feed.js ---- */
 const F = feeder({
   D, ask, openEta, save,
+  loadPacks: (d, list, at) => loadPacks(d, list, at).then(() => { refreshStops(d).then(draw) }),
   look: () => ({ S, A: place(S.from).at, B: place(S.to).at, hidden: document.hidden }),
   changed: () => draw(),
   keepRoutes: v => { try { localStorage.setItem(ROUTES, JSON.stringify(v)) } catch {} },
@@ -33,7 +34,9 @@ const STOP = { nopass: '網站還沒設定通行碼，到 Cloudflare 加上 SITE
 // TDX 用不了時，說清楚少了什麼。公車到站和內建的時刻表不受影響
 function notice() {
   const why = STOP[F.stop || (F.noapi ? 'noapi' : '')], out = [tell, F.tell].filter(Boolean).map(esc);
-  if (why) out.push(esc(why) + (D.get('metro-timetable', { sys: 'TRTC' }) ? '公車到站和捷運時刻表照常顯示，少了捷運倒數、臺鐵班次和「找更多走法」。' : '公車到站照常顯示，捷運和臺鐵暫時沒有。'));
+  const far = busAreas(D).some(c => !CITY.includes(c)) ? '雙北以外的公車看時刻表。' : '';
+  const lost = D.trains ? '少了捷運倒數、臺鐵誤點和「找更多走法」。臺鐵班次看時刻表。' : '少了捷運倒數、臺鐵班次和「找更多走法」。';
+  if (why) out.push(esc(why) + (D.get('metro-timetable', { sys: 'TRTC' }) ? '公車到站和捷運時刻表照常顯示，' + lost + far : '公車到站照常顯示，捷運和臺鐵暫時沒有。' + far));
   if (F.stop === 'pass') out.push('<button class="pri" data-do="pass">輸入通行碼</button>');
   return out.join('<br>');
 }
@@ -148,7 +151,11 @@ async function edit(id) {
   const isNew = id === 'new', own = !isNew && id !== 'home' && id !== 'work', p = isNew ? null : place(id).at;
   $('dmt').textContent = isNew ? '選一個地方' : place(id).n + '在哪裡';
   $('nmbox').hidden = !(isNew || own); $('nm').value = own ? place(id).n : ''; $('kill').hidden = !own; $('sq').value = '';
-  $('sts').innerHTML = [...new Set(network(D).all.map(s => s.name))].map(n => `<option value="${esc(n)}">`).join('');
+  const names = () => { $('sts').innerHTML = [...new Set(network(D).all.map(s => s.name))].map(n => `<option value="${esc(n)}">`).join('') };
+  names();
+  // 要能跳到任何一個捷運站，選地點時把全部系統的捷運檔都載進來
+  const lack = (D.index || []).filter(k => k.kind === 'metro' && !D.loaded.has(k.f));
+  if (lack.length) loadPacks(D, lack).then(() => { names(); show() });
   spot = p || me || place('home').at || place('work').at || { lat: 25.0478, lng: 121.5170 };
   $('dm').showModal(); show();
   try {

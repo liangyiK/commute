@@ -18,15 +18,22 @@ export function packStops(stopRows, routeRows, city, at) {
 }
 export const countStops = p => p.routes.reduce((n, r) => n + r[2].length + r[3].length, 0);
 
-// 展開成每個方向一條路線，另外依路線名做索引
-export function openStops(p) {
-  const routes = [], byName = new Map();
-  for (const [route, name, ...dirs] of p.routes) dirs.forEach((list, dir) => {
-    if (list.length < 2) return;
-    const r = { route, name, dir, city: p.city, stops: list.map(([id, n, lat, lng]) => ({ id, name: p.names[n], lat: lat / E5, lng: lng / E5 })) };
-    routes.push(r); byName.set(name, [...(byName.get(name) || []), r]);
-  });
-  return { at: p.at, city: p.city, routes, byName };
+// 展開成每個方向一條路線，另外依路線名做索引。
+// 全台的檔案（v 是 2）每列是 [RouteUID, 路線名, SubRouteUID, 支線名, 去程, 返程]，站牌代碼是 StopUID。
+// city 是這份檔案的代號，公路客運是 InterCity-縣市
+export function openStops(p, city = p.city) {
+  const routes = [], byName = new Map(), v2 = p.v === 2;
+  const index = (k, r) => { if (!byName.has(k)) byName.set(k, []); byName.get(k).push(r) };
+  for (const row of p.routes) {
+    const [route, base] = row, sub = v2 ? row[2] : undefined, name = v2 && row[3] || base;
+    row.slice(v2 ? 4 : 2).forEach((list, dir) => {
+      if (list.length < 2) return;
+      const r = { route, name, dir, city, stops: list.map(([id, n, lat, lng]) => ({ id, name: p.names[n], lat: lat / E5, lng: lng / E5 })) };
+      if (v2) r.sub = sub;
+      routes.push(r); index(name, r); if (base !== name) index(base, r);
+    });
+  }
+  return { at: p.at, city, routes, byName };
 }
 
 // 到站時間：Map(站牌代碼 → { st, at, t })。st 0 有倒數、1 還沒發車、2 交管不停、3 末班已過、4 今天沒開
