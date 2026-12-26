@@ -128,6 +128,36 @@ export function fromPairs(seqs, order) {
     .map(q => { const at = q.run.map((_, i) => time.get(q.ids[i] + '|' + q.ids[i + 1])); return { line: q.line, ids: q.ids, run: q.run.map((r, i) => at[i]?.run ?? r), stop: q.stop.map((v, i) => at[i]?.stop ?? v) } });
 }
 
+// 這些系統的站間時間不準（2026 年 12 月：高雄橘線多了一半、輕軌 C1 到 C2 寫 87 分鐘）或只是用距離估的，但時刻表是準的。
+// 改用同一班車在相鄰兩站的時間差。班次太密（間隔不到車程的兩倍）認不出同一班車，所以北捷不適用
+const RETIME = ['KRTC', 'KLRT', 'TYMC', 'NTDLRT', 'NTALRT'];
+export function retime(sys, stations, seqs, timetable) {
+  const st = new Map(stations.map(s => [s.id, s])), at = new Map(), median = a => [...a].sort((x, y) => x - y)[a.length >> 1];
+  for (const t of timetable) { const k = [t.line, t.dest, JSON.stringify(t.day)].join('|'); if (!at.has(t.id)) at.set(t.id, new Map()); at.get(t.id).set(k, [...new Set([...(at.get(t.id).get(k) || []), ...t.times])].sort((x, y) => x - y)) }
+  const gaps = (a, b, toward) => { // toward(終點) 說明往那個終點的車是不是從 a 開到 b
+    const out = [];
+    for (const [k, A] of at.get(a) || []) {
+      const B = at.get(b)?.get(k), d = [];
+      if (!B || A.length < 5 || !toward(k.split('|')[1])) continue;
+      for (const x of A) { const y = B.find(y => y > x); if (y) d.push(y - x) }
+      if (d.length < 5) continue;
+      const m = median(d); // 前後相差超過 1 分鐘的多半配到別班車
+      if (median(A.slice(1).map((x, i) => x - A[i])) >= m * 2) out.push(...d.filter(x => Math.abs(x - m) <= 1));
+    }
+    return out;
+  };
+  return seqs.map(q => {
+    const ring = q.ids[0] === q.ids.at(-1), pos = d => q.ids.indexOf(d); // 環狀線兩個方向都看，靠班距篩掉配錯的；其他的終點不在這段就分不出方向，不用
+    const run = [...q.run], stop = q.stop.map(v => Math.min(v || DWELL, 40));
+    q.run.forEach((old, i) => {
+      const [a, b] = [q.ids[i], q.ids[i + 1]], guess = seconds(sys, st.get(a), st.get(b)), fine = v => v >= guess * .25 && v <= guess * 2.5 + 60;
+      const d = [...gaps(a, b, x => ring || pos(x) > i), ...gaps(b, a, x => ring || pos(x) >= 0 && pos(x) <= i)], mean = d.length ? Math.round(d.reduce((x, y) => x + y, 0) / d.length * 60) : 0;
+      run[i] = mean && fine(mean) ? Math.max(20, mean - stop[i]) : fine(old) ? old : guess;
+    });
+    return { line: q.line, ids: q.ids, run, stop };
+  });
+}
+
 // 環狀線：網站用陣列裡的前後位置算車程，跨過接縫會繞遠路。多放一份從半圈處起頭的路段
 function loops(sys, stations, seqs) {
   const st = new Map(stations.map(s => [s.id, s]));
@@ -183,6 +213,7 @@ export async function bakeSystem(sys, read, now = Date.now()) {
     if (left.length) notes.push('這些站不在任何路段裡：' + left.map(s => s.id).join('、'));
   }
   s2s = loops(sys, station, s2s);
+  if (RETIME.includes(sys) && timetable.length) { s2s = retime(sys, station, s2s, timetable); notes.push('站間時間用時刻表推算') }
   if (s2s.length > station.length) throw new Error(`路段（${s2s.length}）比車站（${station.length}）還多，不正常`);
 
   const named = new Map(rows(transferRaw, 'LineTransfers').map(r => [r.FromLineID, r.FromLineName?.Zh_tw]));

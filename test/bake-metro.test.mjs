@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run, bakeSystem, estimate, worse, SYSTEMS, NEUTRAL, fromPairs } from '../tools/bake-metro.mjs';
+import { run, bakeSystem, estimate, worse, SYSTEMS, NEUTRAL, fromPairs, retime } from '../tools/bake-metro.mjs';
 
 const name = s => ({ Zh_tw: s, En: s });
 // 沿經線每站約 1.1 公里
@@ -21,7 +21,7 @@ const item = (pack, q) => pack.items.find(i => i.q === 'metro-' + q).v;
 test('有站間時間的系統：形狀、名稱、顏色、範圍', async () => {
   const ids = ['R3', 'R4', 'R5'];
   const { pack, notes } = await bakeSystem('KRTC', reader({ station: stations(ids), s2s: [s2s('R', ids)], transfer: [{ FromStationID: 'R4', ToStationID: 'O1', TransferTime: 5 }], frequency: [freq('R')], timetable: [times('R3', 'R5')] }), 5);
-  assert.deepEqual([pack.at, pack.sys, pack.live, notes], [5, 'KRTC', true, []]);
+  assert.deepEqual([pack.at, pack.sys, pack.live, notes], [5, 'KRTC', true, ['站間時間用時刻表推算']]);
   assert.deepEqual(pack.items.map(i => i.q), ['station', 's2s', 'transfer', 'frequency', 'timetable'].map(q => 'metro-' + q));
   assert.deepEqual(item(pack, 'station')[0], { id: 'R3', name: 'R3站', lat: 22.6, lng: 120.3 });
   assert.deepEqual(item(pack, 's2s'), [{ line: 'R', ids, run: [90, 90], stop: [30, 30] }]);
@@ -157,4 +157,16 @@ test('站間時間列的是任兩站時，只留相鄰站，直達車的站序�
   assert.deepEqual(fromPairs(pairs, [seq('A1', 'A2', 'A3', 'A4'), seq('A1', 'A3')]), [{ line: 'A', ids, run: [120, 180, 90], stop: [30, 30, 30] }]);
   assert.deepEqual(fromPairs(pairs, [seq('A4', 'A3', 'A2')])[0].run, [90, 180]);
   assert.deepEqual(fromPairs(pairs, [seq('A3', 'A4', 'A5')])[0].run, [90, 999]);
+});
+
+test('站間時間用時刻表推算；時刻表也不合理時用原本的，再不行用距離估', () => {
+  const st = [0, 1, 2, 3].map(i => ({ id: 'C' + (i + 1), lat: 22.6, lng: 120.3 + i * .006 })), day = {}; // 每站約 615 公尺
+  const every = (from, gap = 10) => Array.from({ length: 20 }, (_, i) => 400 + from + i * gap), tt = (id, times) => ({ id, line: 'C', dest: 'C4', day, times });
+  const seq = [{ line: 'C', ids: ['C1', 'C2', 'C3', 'C4'], run: [5220, 100, 9999], stop: [300, 25, 25] }];
+  const [q] = retime('KLRT', st, seq, [tt('C1', every(0)), tt('C2', every(2)), tt('C3', every(11)), tt('C4', every(12))]);
+  assert.equal(q.run[0] + q.stop[0], 120, '時刻表差 2 分鐘');
+  assert.equal(q.run[1], 100, '差 9 分鐘不合理，留原本的');
+  assert.equal(q.run[2] + q.stop[2], 60);
+  const [dense] = retime('KLRT', st, [{ line: 'C', ids: ['C1', 'C2'], run: [9999], stop: [25] }], [tt('C1', every(0, 3)), tt('C2', every(2, 3))].map(t => ({ ...t, dest: 'C2' })));
+  assert.ok(dense.run[0] > 90 && dense.run[0] < 160, '班次太密就不用時刻表，改用距離估');
 });
