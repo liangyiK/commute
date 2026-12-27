@@ -8,7 +8,7 @@
 - `public/_worker.js` 是 Cloudflare Pages 的後端（advanced mode），只處理 `/api/*`。金鑰只在這裡從環境變數讀。
 - 沒有後端或沒有金鑰時，網站照樣能用：雙北公車倒數由瀏覽器直接抓公開檔，其他地方的公車、捷運、臺鐵看事先打包的時刻表。少的是捷運倒數、臺鐵誤點、雙北以外的公車即時到站和「找更多走法」。
 - 全台的公車、捷運、臺鐵資料在 2026-12-26 用真實資料上線，格式在 `docs/全台分工.md`。`.github/workflows/data.yml` 會定期更新並提交到 `main`：臺鐵每週一，公車和捷運每月 2 日。
-- **高雄市公車在 TDX 沒有班表，只有即時到站**，所以要接上後端才排得出來。這一段只用假資料測過，還沒接過真的後端。
+- **高雄市公車在 TDX 沒有班表，只有即時到站**，所以要接上後端才排得出來。2026-12-27 12:34 在 Cloudflare Pages 正式站查美麗島站到高雄車站，26A 從郵政總局（捷運美麗島站）上車，畫面顯示「23 分後進站，即時」。同日 `check.html` 的臺北捷運倒數和臺鐵誤點檢查均通過。
 - Cloudflare Pages 正式站：<https://tw-commute.pages.dev/>。專案 `tw-commute` 已連結 GitHub `liangyiK/commute`，從 `main` 自動部署 `public/`，Preview branch 設為 `None`。
 - 沒有後端的版本放在 GitHub Pages：<https://liangyik.github.io/commute/>，來源是 `gh-pages` 分支，內容等於 `main` 的 `public/`。
 
