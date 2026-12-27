@@ -29,7 +29,7 @@ export const QUERIES = {
   'metro-frequency': metro('Frequency', 7 * DAY),
   'metro-timetable': p => ({ ...metro('StationTimeTable', DAY)(p), q: { $filter: anyOf('StationID', ids(p.ids, 12)) } }),
   'metro-live': p => ({ ...metro('LiveBoard', LIVE)(p), select: 'LineID,StationID,StationName,TripHeadSign,DestinationStationID,DestinationStationName,ServiceStatus,EstimateTime,SrcUpdateTime,UpdateTime' }),
-  'bus-eta': p => ({ path: `/api/basic/v2/Bus/EstimatedTimeOfArrival/${buses(p)}`, ttl: LIVE, q: { $filter: anyOf('RouteUID', ids(p.routes, 12)) } }),
+  'bus-eta': p => ({ path: `/api/basic/v2/Bus/EstimatedTimeOfArrival/${buses(p)}`, ttl: LIVE, q: { $filter: anyOf('RouteUID', ids(p.routes, 24)) }, select: 'StopUID,RouteUID,SubRouteUID,Direction,EstimateTime,StopStatus,NextBusTime,SrcTransTime,SrcUpdateTime,UpdateTime' }),
   'tra-station': () => ({ path: '/api/basic/v3/Rail/TRA/Station', ttl: 7 * DAY }),
   'tra-od': p => ({ path: `/api/basic/v3/Rail/TRA/DailyTrainTimetable/OD/${ids(p.o, 1)[0]}/to/${ids(p.d, 1)[0]}/${/^\d{4}-\d\d-\d\d$/.test(p.date || '') ? p.date : bad('日期不對')}`, ttl: DAY / 4 }),
   'tra-live': () => ({ path: '/api/basic/v3/Rail/TRA/TrainLiveBoard', ttl: LIVE }),

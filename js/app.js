@@ -1,11 +1,10 @@
-import { esc, hm, by, bare, dist, clock, Data, plan, needs, network, foundFor, busAreas, CITY, LASTS } from './core.js';
+import { esc, hm, by, bare, dist, clock, Data, plan, shape, needs, network, foundFor, busAreas, CITY, LASTS } from './core.js';
 import { ask, openEta, load, loadPacks, save, wipe, refreshStops, getPass, setPass } from './api.js';
 import { feeder } from './feed.js';
-import { paint } from './scene.js';
 
 const $ = i => document.getElementById(i), KEY = 'commute-1', ROUTES = 'commute-routes';
-const fresh = () => ({ from: 'home', to: 'work', loc: null, asked: false, max: 15, buf: 2, om: true, ob: true, ot: true, pin: [], walk: {}, open: '', spots: { home: null, work: null }, tmp: null });
-let S = fresh(), mode = 'from', me = null, more = false, tell = '', editing = null;
+const fresh = () => ({ from: 'home', to: 'work', loc: null, asked: false, max: 15, buf: 2, om: true, ob: true, ot: true, pin: [], walk: {}, open: '', show: 'all', map: false, spots: { home: null, work: null }, tmp: null });
+let S = fresh(), mode = 'from', me = null, more = false, only = '', tell = '', editing = null; // only 是只看某一個上車站
 const D = new Data(), html = new Map();
 
 /* ---- 小工具 ---- */
@@ -42,63 +41,71 @@ function notice() {
   if (F.stop === 'pass') out.push('<button class="pri" data-do="pass">輸入通行碼</button>');
   return out.join('<br>');
 }
-function hero(v, c, A) {
-  const say = (big, why) => { set('big', big); set('why', why); paint($('scene'), '') };
+const SHOW = { all: '全部', pin: '常搭', bus: '公車', metro: '捷運', rail: '臺鐵', mix: '公車轉乘' };
+const fits = (o, k) => k === 'all' || (k === 'pin' ? o.pinned : o.cat === k);
+// 公車每條路線固定一種顏色，清單和地圖才對得起來；捷運用官方的線色
+const PAINT = ['#006d64', '#b0490f', '#6b4fb3', '#2b6cb0', '#a0307a', '#567300', '#8a5a00', '#0b7285'];
+const color = l => l?.k === 'bus' ? PAINT[[...l.nm].reduce((h, x) => h * 31 + x.charCodeAt() >>> 0, 7) % 8] : l?.c || '#51666f';
+const stop = l => l.k === 'metro' ? '捷運' + l.x.replace(/站$/, '') + '站' : l.k === 'rail' ? l.x.replace(/(車站|站)$/, '') + '車站' : l.x;
+const from = o => o.legs.length ? stop(o.legs[0]) : '';
+const left = (t, c) => t <= c.now ? '進站中' : t - c.now < 60 ? t - c.now + ' 分' : hm(t);
+const BIG = /(\d[\d:]*)/;
+
+// 還不能列清單時說明原因；能列就只寫有幾種
+function head(v, seen, A) {
+  const say = (big, why = '') => { set('big', big); set('why', why); $('why').hidden = !why };
   const miss = [S.from, S.to].find(i => i !== 'loc' && !place(i).at);
   if (miss) return say(`先選${NAME[miss] || '地點'}的位置`, `<button class="pri" data-do="${miss}">在地圖上選</button>`);
   if (!A) return say('正在找你的位置', '<span>找不到的話，可以改從「家」出發。</span>');
-  const o = v.best;
-  if (!o) {
-    if (F.waiting()) return say('正在抓班次', '<span>第一次查這條路線會久一點。</span>');
-    return say(v.all.length ? '沒有符合設定的走法' : '附近找不到車', `<span>${v.none.length ? '現在沒有搭得到的班次。' : v.all.length ? '到設定放寬走路時間，或多開一種車。' : '到設定把「走到站最多」調大試試。'}</span>`);
-  }
-  $('hd').style.setProperty('--field', o.legs[0]?.c || '#0067ae'); paint($('scene'), o.kind);
-  const g = o.leave - c.now;
-  set('big', `<span class="n">${hm(o.arr)}</span>到${esc(place(S.to).n)}`);
-  set('why', `<span class="cd${g <= 2 ? ' now' : ''}">${g <= 0 ? '現在就出門' : g + ' 分鐘後出門'}</span><span>${o.legs.length ? esc(by(o.nm)) : '用走的'}</span>` + (o !== v.ok[0] ? `<span class="sub" style="color:inherit">比最早的晚 ${o.arr - v.ok[0].arr} 分鐘，但時間比較準</span>` : ''));
+  if (!v.ok.length) return F.waiting() ? say('正在抓班次', '<span>第一次查這條路線會久一點。</span>') : say('現在沒有車', `<span>${v.none.length ? '附近的路線現在都沒有車。' : '到設定把「走到站最多」調大試試。'}</span>`);
+  if (!seen.length) return say(S.show === 'pin' ? '這段路沒有你常搭的車' : '這段路沒有' + SHOW[S.show], '<button class="pri" data-do="all">看全部</button>');
+  say(`${seen.length} 種走法`);
 }
-function item(o, v, c) {
-  const op = S.open === o.key, late = o.arr - v.ok[0].arr, col = o.legs[0]?.c || '#51666f';
-  const seg = (m, cls, i, k) => `<span class="n ${cls}" style="flex:${Math.max(1, m)} 1 40px${k ? ';--c:' + k : ''}">${ic(i)}${m}</span>`;
-  const segs = seg(o.w, '', 'walk') + (o.legs.length ? (S.buf ? seg(S.buf, '', 'clock') : '') + o.legs.map((l, i) => (i ? seg(l.tr, '', 'clock') : '') + seg(l.d, 'go', lic[l.k], l.c)).join('') + seg(o.e, '', 'walk') : '');
-  const steps = o.legs.length ? [[o.leave, `出門，走 ${o.w} 分鐘到${esc(o.legs[0].x)}`]] : [[c.now, `走 ${o.w} 分鐘`]];
-  const change = (p, l) => p.y === l.x || l.k !== 'bus' && bare(p.y) === bare(l.x) ? '轉乘和等車，' : `走到${esc(l.k === 'metro' ? '捷運' + l.x.replace(/站$/, '') + '站' : l.x)}轉車，連等車`; // 不在同一個地方上車時，要寫去哪裡搭；公車站牌常有好幾支，名字照寫
-  o.legs.forEach((l, i) => { if (i) steps.push([l.at - l.tr, `${change(o.legs[i - 1], l)}約 ${l.tr} 分鐘`]); steps.push([l.at, `${esc(by(l.nm))}${l.note ? `（${esc(l.note)}）` : ''}到${esc(l.y)}，${l.d} 分鐘`, l.c]) });
-  if (o.legs.length) steps.push([o.off, `下車，走 ${o.e} 分鐘`]);
-  steps.push([o.arr, `到${esc(place(S.to).n)}`]);
-  const dot = { 即時: '', 推算: ' est', 時刻表: ' tt' }[o.live], inn = o.board - c.now, miss = o.legs.length && o.board !== o.next && o.next < o.board;
-  const foot = !o.legs.length ? '不用等車' : `<span class="dot${dot}"></span>${inn <= 0 ? '現在進站' : (o.wait ? '約 ' : '') + inn + ' 分後進站'}，${o.live}${miss ? `<br><span class="sub">${o.next - c.now <= 0 ? '正在進站' : o.next - c.now + ' 分後'}那班趕不上</span>` : ''}${o.pm ? `<br><span class="sub">看路況，約 ${hm(o.arr - o.pm)} 到 ${hm(o.arr + o.pm)} 抵達</span>` : ''}`;
-  return `<li class="${o === v.best ? 'best' : ''}" style="--c:${col}"><button class="head" data-open="${esc(o.key)}" aria-expanded="${op}"><span class="ic">${ic(mic[o.kind])}</span><span><h3>${esc(o.nm)}${o === v.best ? '<span class="tag">建議</span>' : ''}</h3><span class="sub">${o.leave <= c.now ? '現在就出門' : hm(o.leave) + ' 前出門'}</span></span><span class="n">${hm(o.arr)}<small>${late ? '晚 ' + late + ' 分' : '最早到'}</small></span></button>
-<div class="segs${o.legs.length > 2 ? ' many' : ''}" role="img" aria-label="走 ${o.w} 分鐘${o.legs.length ? `，搭車 ${o.ride} 分鐘，再走 ${o.e} 分鐘` : ''}">${segs}</div>
-<div class="foot"><p>${foot}</p><button class="pin" data-pin="${esc(o.kind + o.nm)}" aria-pressed="${o.pinned}" aria-label="${o.pinned ? '取消釘選' : '釘在最上面'}">${ic('pin')}</button></div>
-${op ? `<ol class="steps">${steps.map(s => `<li${s[2] ? ` class="r" style="--c:${s[2]}"` : ''}><b class="n">${hm(s[0])}</b><span>${s[1]}</span></li>`).join('')}</ol>${o.wk ? `<div class="adj"><span>你走到站要幾分鐘</span><span class="num"><button data-w="${esc(o.wk)}" data-v="${o.w - 1}" aria-label="減少">−</button><output class="n">${o.w} 分</output><button data-w="${esc(o.wk)}" data-v="${o.w + 1}" aria-label="增加">+</button></span></div>` : ''}` : ''}</li>`;
+function item(o, c) {
+  const op = S.open === o.key, l = o.legs[0], [x, ...later] = o.times, col = color(l);
+  if (!l) return `<li style="--c:${col}"><div class="head"><span class="ic">${ic('walk')}</span><span class="mid"><h3>走路</h3><span class="sub">不用等車</span></span><span class="cd"><span><b class="n">${o.w}</b> 分</span></span></div></li>`;
+  const big = x ? left(x.t, c).replace(BIG, '<b class="n">$1</b>') : o.every ? `<small>約每</small> <b class="n">${o.every}</b> 分` : `<b class="n">${hm(o.board)}</b>`;
+  const near = later.every(y => y.t - c.now < 60), next = later.length ? '再來 ' + (near ? later.map(y => y.t - c.now).join('、') + ' 分' : later.map(y => left(y.t, c)).join('、')) : x && o.every ? `再來約每 ${o.every} 分` : x ? '後面還不知道' : '看班距估的';
+  const dot = { 即時: '', 推算: ' est', 時刻表: ' tt' }[x?.src || '推算'];
+  return `<li style="--c:${col}"><button class="head" data-open="${esc(o.key)}" aria-expanded="${op}"><span class="ic">${ic(mic[o.kind])}</span><span class="mid"><h3>${esc(o.nm)}</h3><span class="sub">${esc(from(o))}<br>走 ${o.w} 分，${o.legs.length > 1 ? '含轉車' : '搭'} ${o.ride} 分</span></span><span class="cd"><span><i class="dot${dot}"></i>${big}</span><small>${next}</small></span></button>${op ? more1(o, c, col) : ''}</li>`;
+}
+function more1(o, c, col) {
+  const cars = o.legs.length === 1 && o.times.length ? `<ul class="cars">${o.times.map(x => `<li><b class="n">${hm(x.t)}</b><span>${x.t <= c.now ? '進站中' : x.t - c.now + ' 分後'}，${esc(x.note && x.note !== x.src ? x.note + '，' + x.src : x.src)}</span><span>約 <b class="n">${hm(x.arr)}</b> 到</span></li>`).join('')}</ul>` : '';
+  const steps = [], change = (p, l) => p.y === l.x || l.k !== 'bus' && bare(p.y) === bare(l.x) ? '轉乘和等車，' : `走到${esc(stop(l))}轉車，連等車`; // 不在同一個地方上車時，要寫去哪裡搭
+  o.legs.forEach((l, i) => { if (i) steps.push([l.at - l.tr, `${change(o.legs[i - 1], l)}約 ${l.tr} 分鐘`]); steps.push([l.at, `在${esc(stop(l))}搭${esc(by(l.nm).replace(/^搭/, ''))}${l.note && l.note !== l.src ? `（${esc(l.note)}）` : ''}到${esc(l.y)}，${l.d} 分鐘${l.src ? '' : '，等車先抓 8 分鐘'}`, color(l)]) });
+  steps.push([o.off, `下車，走 ${o.e} 分鐘`], [o.arr, `到${esc(place(S.to).n)}`]);
+  return `<div class="det">${cars}<ol class="steps">${steps.map(s => `<li${s[2] ? ` class="r" style="--c:${s[2]}"` : ''}><b class="n">${hm(s[0])}</b><span>${s[1]}</span></li>`).join('')}</ol><div class="btns"><button class="sec" data-pin="${esc(o.kind + o.nm)}" aria-pressed="${o.pinned}">${ic('pin')}${o.pinned ? '取消常搭' : '設成常搭'}</button><button class="sec see" data-see="1">在地圖上看</button></div>${o.wk ? `<div class="adj"><span>你走到站要幾分鐘</span><span class="num"><button data-w="${esc(o.wk)}" data-v="${o.w - 1}" aria-label="減少">−</button><output class="n">${o.w} 分</output><button data-w="${esc(o.wk)}" data-v="${o.w + 1}" aria-label="增加">+</button></span></div>` : ''}</div>`;
 }
 function draw() {
   const c = clock(), A = place(S.from), B = place(S.to), can = A.at && B.at;
-  const v = can ? plan(D, S, A.at, B.at, fromKey(), c) : { all: [], ok: [], far: [], none: [], off: 0 };
+  const v = can ? plan(D, S, A.at, B.at, fromKey(), c) : { all: [], ok: [], far: [], none: [] };
   const nr = S.from === 'loc' && me ? station(me) : '';
   set('from', `<small>從</small><b>${esc(A.n)}${nr ? `（${esc(nr)}附近）` : ''}</b>`);
   set('dest', `<small>到</small><b>${esc(B.n)}</b>`);
   const ids = Object.keys(S.spots); if (!ids.includes(S.to)) ids.push(S.to);
   set('to', ids.map(i => `<button data-to="${esc(i)}" aria-pressed="${i === S.to}">${ic(pic(i))}${esc(place(i).n)}</button>`).join(''));
-  hero(v, c, A.at);
   $('ask').hidden = S.asked;
   const note = notice(); $('tell').hidden = !note; set('tell', note);
-  const rows = [...v.ok.filter(o => o.pinned), ...v.ok.filter(o => !o.pinned)], top = more ? rows : rows.slice(0, 5);
-  if (v.best && !top.includes(v.best)) top.push(v.best);
-  set('list', top.map(o => item(o, v, c)).join(''));
-  $('more').hidden = rows.length <= top.length; $('more').textContent = `再看 ${rows.length - top.length} 種走法`;
+  // 快來的排前面，常搭的再往前。要挑哪一班由你決定，走過去來不及的也照列
+  const rows = [...v.ok].sort((a, b) => b.pinned - a.pinned || a.soon - b.soon || a.arr - b.arr);
+  if (only && !rows.some(o => from(o) === only)) only = '';
+  const seen = rows.filter(o => fits(o, S.show) && (!only || from(o) === only)), direct = seen.filter(o => o.cat !== 'mix'), mix = seen.filter(o => o.cat === 'mix');
+  head(v, seen, A.at);
+  $('show').hidden = !rows.length;
+  set('show', (only ? `<button data-only="" aria-pressed="true">只看${esc(only)} ✕</button>` : '') + Object.keys(SHOW).map(k => [k, rows.filter(o => fits(o, k)).length]).filter(([k, n]) => n || k === S.show).map(([k, n]) => `<button data-show="${k}" aria-pressed="${k === S.show}">${SHOW[k]} <span class="n">${n}</span></button>`).join(''));
+  set('list', direct.map(o => item(o, c)).join('') + (mix.length && direct.length ? '<li class="gap"><h2>公車轉乘</h2></li>' : '') + mix.map(o => item(o, c)).join(''));
+  $('more').hidden = !v.none.length; $('more').textContent = more ? '收起來' : `現在沒有車的 ${v.none.length} 條路線`; $('more').setAttribute('aria-expanded', more);
+  $('nones').hidden = !more || !v.none.length; set('nones', more ? v.none.map(o => `<li><b>${esc(o.nm)}</b><span>${esc(o.why || '')}</span></li>`).join('') : '');
   finder(A.at, B.at);
   const m = [], lack = can && !F.stop && !F.noapi ? needs(D, S, A.at, B.at, c).filter(n => LASTS(n.q) && !D.row(n.q, n.p)?.v).length : 0;
   if (lack) m.push(`還有 ${lack} 項資料在抓，TDX 每分鐘限 5 次，先用手邊的算。`);
-  if (v.none.length) m.push(v.none.slice(0, 4).map(o => `${o.nm}：${o.why}`).join('；') + '。');
   if (v.far.length) m.push(`${v.far.map(o => o.nm).join('、')}要走超過 ${S.max} 分鐘，沒有列出來。`);
-  if (v.off) m.push(`你關掉的車種有 ${v.off} 種走法沒有列出來。`);
   const at = Math.max(0, ...[...D.m].filter(([k]) => /^(metro-live|bus-eta)/.test(k)).map(([, r]) => r.v ? r.at : 0), ...Object.values(D.eta).map(e => e.at));
   if (at && c.ms - at < 36e5) m.push(`即時資料 ${hm(clock(at).min)} 更新。`);
-  $('msg').textContent = m.join('');
-  for (const i of ['om', 'ob', 'ot']) $(i).checked = S[i];
+  $('msg').textContent = m.join(''); $('key').hidden = !seen.length;
   $('oloc').checked = S.loc === true; $('vmax').textContent = S.max + ' 分'; $('vbuf').textContent = S.buf + ' 分';
+  $('mapb').hidden = !rows.length; $('mapb').textContent = S.map ? '收起地圖' : '看地圖';
+  chart(seen, can ? A.at : null, B.at, c);
   keep();
 }
 // 「找更多走法」：只有按了才查
@@ -112,6 +119,54 @@ function finder(A, B) {
   $('findsay').textContent = f?.msg || '會用到 TDX 點數，每組起訖點查一次就會記住';
 }
 const redo = () => { draw(); F.pump() };
+
+/* ---- 走法地圖：清單上有的全部畫出來 ---- */
+const wide = matchMedia('(min-width:960px)');
+let chartMap = null, ink = null, drawn = '', framed = '', whole = false, last = null;
+const xy = p => [p.lat, p.lng];
+async function chart(rows, A, B, c) {
+  const on = !!(A && B && rows.length) && (wide.matches || S.map);
+  $('pane').hidden = !on; last = on ? rows : null;
+  if (!on) return;
+  try { await getLib() } catch { return set('mapsay', '地圖載不出來，清單照常可以用。') }
+  if (last !== rows) return; // 等地圖程式的時候又重畫過了
+  const L = window.L;
+  if (!chartMap) { chartMap = base('live', () => set('mapsay', '地圖底圖載不出來。')); ink = L.layerGroup().addTo(chartMap); chartMap.setView(xy(A), 15); chartMap.on('zoomend', () => { drawn = ''; if (last) draw() }) }
+  chartMap.invalidateSize({ pan: false });
+  const sel = rows.find(o => o.key === S.open), stops = new Map();
+  for (const o of rows) if (o.legs.length) { const n = from(o), p = shape(D, o.legs[0])[0]; if (p) { if (!stops.has(n)) stops.set(n, { n, p, rows: [] }); stops.get(n).rows.push(o) } }
+  // 點了某一種就看它的全程；沒點時先看附近的上車站
+  const frame = [xy(A), xy(B), S.show, only, S.open, whole, wide.matches].join();
+  if (frame !== framed) {
+    framed = frame;
+    const pts = sel ? [A, ...sel.legs.flatMap(l => shape(D, l)), B] : whole ? [A, ...rows.flatMap(o => o.legs.flatMap(l => shape(D, l))), B] : [A, ...[...stops.values()].map(s => s.p)];
+    chartMap.fitBounds(pts.map(xy), { paddingTopLeft: [84, 130], paddingBottomRight: [84, 34], maxZoom: 17, animate: false });
+  }
+  $('whole').hidden = !!sel; $('whole').textContent = whole ? '看上車站' : '看全程';
+  const list = [...stops.values()].map(s => ({ ...s, t: s.rows.map(o => [o.legs[0].nm, o.times[0] ? left(o.times[0].t, c) : o.every ? `約每 ${o.every} 分` : hm(o.board)]).filter((x, i, a) => a.findIndex(y => y[0] === x[0]) === i) }));
+  const sig = frame + JSON.stringify([rows.map(o => o.key), list.map(s => [s.n, s.t])]);
+  if (sig === drawn) return;
+  drawn = sig; ink.clearLayers();
+  const line = (pts, o) => L.polyline(pts.map(xy), { interactive: false, ...o }).addTo(ink);
+  for (const o of [...rows].reverse()) for (const l of o.legs) {
+    if (sel && o !== sel) continue;
+    const pts = shape(D, l); if (pts.length < 2) continue;
+    line(pts, { color: '#fff', weight: sel ? 10 : 7, opacity: .8 });
+    line(pts, { color: color(l), weight: sel ? 6 : 4, opacity: .9, dashArray: l.k === 'rail' ? '10 8' : null, interactive: true }).on('click', () => { S.open = o.key; draw(); $('list').querySelector('[aria-expanded=true]')?.scrollIntoView({ block: 'nearest' }) });
+  }
+  if (sel) { let p = A; for (const l of sel.legs) { const q = shape(D, l); if (!q.length) continue; line([p, q[0]], { color: '#0c2b3d', weight: 4, dashArray: '1 8' }); p = q.at(-1) } line([p, B], { color: '#0c2b3d', weight: 4, dashArray: '1 8' }) }
+  const mark = (p, html, cls, z = 0) => L.marker(xy(p), { icon: L.divIcon({ html, className: cls, iconSize: null }), zIndexOffset: z, keyboard: false });
+  mark(A, ic(pic(S.from)), 'end', 500).addTo(ink); mark(B, ic(pic(S.to)), 'end', 500).addTo(ink); // 站牌標籤要疊在這兩個上面
+  // 站牌擠在一起時，標籤會互相蓋住：快來的先放，放不下的只留一個點，放大地圖就會出現
+  const taken = [];
+  for (const s of list) {
+    if (sel && !s.rows.includes(sel)) continue;
+    const t = sel ? s.t.filter(x => x[0] === sel.legs[0].nm) : s.t, few = t.slice(0, 4), { x, y } = chartMap.latLngToContainerPoint(xy(s.p)), h = 34 + few.length * 20 + (t.length > 4 ? 18 : 0), box = [x - 78, y - h - 12, x + 78, y + 8];
+    const free = !taken.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
+    if (free) taken.push(box);
+    mark(s.p, free ? `<div class="flag"><strong>${esc(s.n)}</strong>${few.map(r => `<span><b>${esc(r[0])}</b><i>${esc(r[1])}</i></span>`).join('')}${t.length > 4 ? `<em>還有 ${t.length - 4} 條</em>` : ''}</div>` : `<div class="spot">${t.length}</div>`, 'at', free ? 2000 : 0).on('click', () => { only = only === s.n ? '' : s.n; S.open = ''; draw() }).addTo(ink);
+  }
+}
 
 /* ---- 目前位置 ---- */
 const other = id => id === 'home' ? 'work' : 'home';
@@ -139,7 +194,7 @@ function choose(id) {
   if (!place(id).at) return edit(id);
   if (mode === 'from') { if (id === S.to) S.to = S.from === 'loc' ? other(id) : S.from; S.from = id }
   else { if (id === S.from) S.from = S.loc ? 'loc' : S.to; S.to = id }
-  S.open = ''; more = false; if ($('dp').open) $('dp').close(); redo();
+  S.open = ''; more = false; only = ''; if ($('dp').open) $('dp').close(); redo();
 }
 
 /* ---- 地圖 ---- */
@@ -148,6 +203,14 @@ const center = () => map ? (({ lat, lng }) => ({ lat, lng }))(map.getCenter()) :
 const show = () => { const p = center(), n = p && station(p); $('where').textContent = p ? n ? `圖釘在${n.replace(/站$/, "")}站附近，直線 ${Math.round(dist(p, stations().find(s => s.name === n)))} 公尺` : '拖動地圖，把圖釘對準位置' : '' };
 const move = (p, z) => { spot = p; map?.setView([p.lat, p.lng], z || 17); show() };
 const getLib = () => lib ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'vendor/leaflet.js'; s.onload = ok; s.onerror = () => { lib = null; no() }; document.head.append(s) });
+function base(id, fail) {
+  const m = window.L.map(id, { zoomControl: true, attributionControl: true });
+  m.attributionControl.setPrefix(false);
+  let layer = 'EMAP';
+  const tiles = window.L.tileLayer('https://wmts.nlsc.gov.tw/wmts/{layer}/default/GoogleMapsCompatible/{z}/{y}/{x}', { layer, maxZoom: 19, attribution: '地圖：國土測繪中心' }).addTo(m);
+  tiles.on('tileerror', () => { if (layer === 'EMAP') { layer = tiles.options.layer = 'EMAP5_OPENDATA'; tiles.redraw() } else fail() });
+  return m;
+}
 async function edit(id) {
   editing = id;
   const isNew = id === 'new', own = !isNew && id !== 'home' && id !== 'work', p = isNew ? null : place(id).at;
@@ -163,11 +226,7 @@ async function edit(id) {
   try {
     await getLib();
     if (!map) {
-      map = window.L.map('map', { zoomControl: true, attributionControl: true });
-      map.attributionControl.setPrefix(false);
-      let layer = 'EMAP';
-      const tiles = window.L.tileLayer('https://wmts.nlsc.gov.tw/wmts/{layer}/default/GoogleMapsCompatible/{z}/{y}/{x}', { layer, maxZoom: 19, attribution: '地圖：國土測繪中心' }).addTo(map);
-      tiles.on('tileerror', () => { if (layer === 'EMAP') { layer = tiles.options.layer = 'EMAP5_OPENDATA'; tiles.redraw() } else $('where').textContent = '地圖載不出來，可以改用現在的位置或車站名。' });
+      map = base('map', () => { $('where').textContent = '地圖載不出來，可以改用現在的位置或車站名。' });
       map.on('moveend', show);
     }
     map.invalidateSize(); move(spot, p ? 17 : 15);
@@ -188,19 +247,24 @@ $('kf').onsubmit = e => { e.preventDefault(); const v = $('ki').value.trim(); if
 
 /* ---- 按鈕 ---- */
 $('from').onclick = () => pick('from'); $('dest').onclick = () => pick('to'); $('set').onclick = () => $('ds').showModal();
-$('swap').onclick = () => { const a = S.from === 'loc' ? other(S.to) : S.from; S.from = S.to; S.to = a; S.open = ''; redo() };
+$('swap').onclick = () => { const a = S.from === 'loc' ? other(S.to) : S.from; S.from = S.to; S.to = a; S.open = ''; only = ''; redo() };
 $('yes').onclick = () => { locOn(); draw() }; $('no').onclick = () => { locOff(); redo() };
-$('why').onclick = $('tell').onclick = e => { const d = e.target.closest('[data-do]')?.dataset.do; if (d === 'pass') askPass(false); else if (d) edit(d) };
+$('why').onclick = $('tell').onclick = e => { const d = e.target.closest('[data-do]')?.dataset.do; if (d === 'pass') askPass(false); else if (d === 'all') { S.show = 'all'; only = ''; draw() } else if (d) edit(d) };
 $('find').onclick = () => { if (F.stop === 'pass') return askPass(false); const A = place(S.from).at, B = place(S.to).at; if (A && B) F.find(A, B) };
-$('more').onclick = () => { more = true; draw() };
+$('more').onclick = () => { more = !more; draw() };
+$('show').onclick = e => { const d = e.target.closest('button')?.dataset; if (!d) return; if (d.show) S.show = d.show; else only = ''; S.open = ''; draw() };
+$('mapb').onclick = () => { S.map = !S.map; draw() };
+$('whole').onclick = () => { whole = !whole; draw() };
+wide.onchange = () => draw();
 $('to').onclick = e => { const b = e.target.closest('button'); if (b) { mode = 'to'; choose(b.dataset.to) } };
 $('list').onclick = e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
   if (d.open) S.open = S.open === d.open ? '' : d.open;
   if (d.pin) S.pin = S.pin.includes(d.pin) ? S.pin.filter(x => x !== d.pin) : [...S.pin, d.pin];
+  if (d.see) { S.map = true; scrollTo({ top: 0, behavior: 'smooth' }) }
   if (d.w) S.walk[d.w] = Math.min(30, Math.max(1, +d.v));
   draw();
-  const q = d.open ? `[data-open="${CSS.escape(d.open)}"]` : d.pin ? `[data-pin="${CSS.escape(d.pin)}"]` : `[data-w="${CSS.escape(d.w)}"][aria-label="${b.getAttribute('aria-label')}"]`;
+  const q = d.open ? `[data-open="${CSS.escape(d.open)}"]` : d.see ? '[data-see]' : d.pin ? `[data-pin="${CSS.escape(d.pin)}"]` : `[data-w="${CSS.escape(d.w)}"][aria-label="${b.getAttribute('aria-label')}"]`;
   $('list').querySelector(q)?.focus({ preventScroll: true });
 };
 $('places').onclick = e => { const b = e.target.closest('button'); if (!b) return; b.dataset.edit ? edit(b.dataset.edit) : choose(b.dataset.p) };
@@ -209,13 +273,12 @@ $('here').onclick = async () => { $('where').textContent = '正在找你的位�
 $('save').onclick = store;
 $('kill').onclick = () => { const id = editing; delete S.spots[id]; if (S.to === id) S.to = S.from === 'work' ? 'home' : 'work'; if (S.from === id) S.from = other(S.to); $('dm').close(); if ($('dp').open) rowsFor(); redo() };
 $('oloc').onchange = e => { e.target.checked ? locOn() : locOff(); redo() };
-for (const i of ['om', 'ob', 'ot']) $(i).onchange = e => { S[i] = e.target.checked; redo() };
 $('ds').addEventListener('click', e => { const b = e.target.closest('[data-n]'); if (!b) return; const n = b.dataset.n; S[n] = Math.min(n === 'max' ? 30 : 10, Math.max(n === 'max' ? 3 : 0, S[n] + +b.dataset.d)); redo() });
 $('reset').onclick = async () => { if (!confirm('家、公司和所有設定都會清掉，確定嗎？')) return; S = fresh(); me = null; tell = ''; F.ready = false; F.reset(); try { localStorage.removeItem(ROUTES) } catch {} await wipe(); await load(D); F.ready = true; $('ds').close(); redo(); scrollTo(0, 0) };
 for (const d of [$('dp'), $('ds'), $('dm'), $('dk')]) d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-x]')) d.close() });
 
 /* ---- 開始 ---- */
-try { const s = JSON.parse(localStorage.getItem(KEY)); if (s?.spots) S = { ...fresh(), ...s, open: '', spots: { home: null, work: null, ...s.spots } } } catch {}
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (s?.spots) S = { ...fresh(), ...s, om: true, ob: true, ot: true, open: '', show: SHOW[s.show] ? s.show : 'all', spots: { home: null, work: null, ...s.spots } } } catch {}
 try { const s = JSON.parse(localStorage.getItem(ROUTES)); if (Array.isArray(s)) D.saved = s } catch {}
 if (S.from === 'tmp' && !S.tmp) S.from = 'home'; if (S.to === 'tmp' && !S.tmp || S.to === 'loc') S.to = 'work';
 draw();
