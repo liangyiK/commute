@@ -25,7 +25,7 @@ test('只載起點或終點 2 公里內的檔案，同一區換起訖點不用�
   assert.deepEqual(wantPacks(new Data(), [P.文山里]), [], '沒有目錄就不載');
 });
 test('高雄市內：公車轉高捷，公車照班表並標明，捷運用自己的路線名稱', () => {
-  const { v, D, ask } = go('文山里', '左營'), o = v.best;
+  const { v, D, ask } = go('文山里', '左營'), o = v.ok[0];
   assert.equal(o.nm, '60轉紅線'); assert.equal(o.live, '時刻表');
   assert.deepEqual(o.legs.map(l => [l.k, l.x, l.y, l.src]), [['bus', '文山里', '高雄車站', '時刻表'], ['metro', '高雄車站', '左營', '時刻表']]);
   assert.equal(o.legs[0].note, '時刻表'); assert.equal(o.legs[1].c, '#c8102e');
@@ -52,16 +52,16 @@ test('臺鐵檔超出日期範圍，改向後端要', () => {
 });
 test('台中市內：綠線只有班距也排得出來，不問它的倒數', () => {
   const { v, ask } = go('太原路', '台中市政府');
-  assert.equal(v.best.nm, '27轉綠線'); assert.equal(v.best.legs[1].src, '推算'); assert.equal(v.best.legs[1].c, '#00704a');
+  assert.equal(v.ok[0].nm, '27轉綠線'); assert.equal(v.ok[0].legs[1].src, '推算'); assert.equal(v.ok[0].legs[1].c, '#00704a');
   assert.ok(names(v).includes('300'));
   assert.deepEqual(ask().map(n => n.q), ['bus-eta']);
   const direct = go('太原路', '台中市政府', c, { ...S, ob: false }).v; assert.deepEqual(names(direct), []);
 });
 test('臺東：只有公車和臺鐵', () => {
   const bus = go('臺東轉運站', '臺東車站');
-  assert.deepEqual(names(bus.v), ['鼎東海線']); assert.equal(bus.v.best.live, '時刻表'); assert.equal(network(bus.D).all.length > 0, true);
+  assert.deepEqual(names(bus.v), ['鼎東海線']); assert.equal(bus.v.ok[0].live, '時刻表'); assert.equal(network(bus.D).all.length > 0, true);
   const rail = go('臺東車站', '關山');
-  assert.deepEqual(names(rail.v), ['臺鐵']); assert.equal(rail.v.best.board, 9 * 60 + 30);
+  assert.deepEqual(names(rail.v), ['臺鐵']); assert.equal(rail.v.ok[0].board, 9 * 60 + 30);
   assert.deepEqual(rail.ask().map(n => n.q), ['tra-live']);
 });
 test('有即時到站就用即時的，用 StopUID 和 SubRouteUID 對，支線不會混在一起', () => {

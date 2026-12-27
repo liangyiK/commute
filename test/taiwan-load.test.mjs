@@ -46,14 +46,14 @@ test('沒載成的檔一分鐘後再試，期間其他照常', async t => {
   const broken = new Set(['bus-Kaohsiung']), got = serve(t, broken), w = await site(P.文山里, P.左營);
   await w.run(3e4); assert.equal(got.filter(x => x === 'bus-Kaohsiung').length, 1); assert.ok(w.D.loaded.has('metro-KRTC'));
   broken.clear(); await w.run(6e4); assert.equal(got.filter(x => x === 'bus-Kaohsiung').length, 2); assert.ok(w.D.bus.Kaohsiung);
-  assert.equal(w.plan().best.nm, '60轉紅線');
+  assert.equal(w.plan().ok[0].nm, '60轉紅線');
 });
 test('沒有後端時，全台的走法照樣算得出來', async t => {
   serve(t);
   for (const [a, b, want] of [['文山里', '左營', '60轉紅線'], ['高雄車站前', '屏東車站前', '臺鐵'], ['太原路', '台中市政府', '27轉綠線'], ['臺東轉運站', '臺東車站', '鼎東海線']]) {
     const w = await site(P[a], P[b], { reply: { error: 'noapi', msg: '後端沒有回應' } });
     await w.run(20 * 6e4);
-    assert.equal(w.plan().best?.nm, want, a); assert.ok(w.calls.length <= 3, a + ' 呼叫 ' + w.calls.length); assert.equal(w.opens.length, 0);
+    assert.equal(w.plan().ok[0]?.nm, want, a); assert.ok(w.calls.length <= 3, a + ' 呼叫 ' + w.calls.length); assert.equal(w.opens.length, 0);
   }
 });
 test('有後端時查得到即時到站，穩定狀態每分鐘不超過 2.5 次', async t => {

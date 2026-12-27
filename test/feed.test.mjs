@@ -67,7 +67,7 @@ for (const why of ['pass', 'nopass', 'nokey', 'key', 'noapi']) test(`TDX 用不�
   const w = world({ A: DAPING, reply: why === 'noapi' ? (q, p) => realAsk(q, p) : () => ({ error: why, msg: '壞了' }) });
   await w.run(60 * 6e4);
   const v = w.plan();
-  assert.ok(v.best); assert.ok(v.ok.some(o => o.kind === '捷運' && o.live === '時刻表')); assert.ok(v.ok.some(o => o.kind === '公車' && o.live === '即時'));
+  assert.ok(v.ok[0]); assert.ok(v.ok.some(o => o.kind === '捷運' && o.live === '時刻表')); assert.ok(v.ok.some(o => o.kind === '公車' && o.live === '即時'));
   assert.equal(w.F.waiting(), false);
   if (why === 'noapi') { assert.ok(w.F.noapi); assert.ok(w.calls.length <= 8, '呼叫了 ' + w.calls.length + ' 次') }
   else { assert.equal(w.F.stop, why); assert.ok(w.calls.length <= 3); assert.deepEqual(w.locks, [why]) }

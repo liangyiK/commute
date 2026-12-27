@@ -15,10 +15,10 @@ function pack(routes) {
 const data = routes => { const D = new Data(); D.stops(pack(routes)); return D };
 const eta = list => readEta({ EssentialInfo: { UpdateTime: '2026/12/23 08:00:00' }, BusInfo: list.map(([StopID, s]) => ({ StopID, EstimateTime: String(s), GoBack: '0' })) });
 
-test('直達公車：走得少、車程短的排前面，反方向不列，最多 8 種，超過 12 條也看得到', () => {
+test('直達公車：走得少、車程短的排前面，反方向不列，其他全部列出來', () => {
   const far = [121.5, 121.51, 121.52, 121.53], D = data([...Array.from({ length: 14 }, (_, i) => ['慢' + i, far, 25.004]), ['快', far], ['反向', [...far].reverse()]]);
   const w = busWays(D, A, B, 15);
-  assert.equal(w.length, 8); assert.equal(w[0].legs[0].nm, '快'); assert.ok(!w.some(x => x.legs[0].nm === '反向'));
+  assert.equal(w.length, 15); assert.equal(w[0].legs[0].nm, '快'); assert.ok(!w.some(x => x.legs[0].nm === '反向'));
   assert.deepEqual(w.map(x => x.est), w.map(x => x.est).sort((a, b) => a - b));
 });
 test('直達公車：走到站的上限只看設定，不限 660 公尺；今天沒開的排後面', () => {

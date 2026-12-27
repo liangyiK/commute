@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { Data, clock, plan, needs, busCities, mixCandidates, network, stationsBy, walk, CITY } from '../public/js/core.js';
+import { Data, clock, plan, needs, busCities, mixCandidates, shape, network, stationsBy, walk, CITY } from '../public/js/core.js';
 import { packStops, readEta } from '../public/js/busdata.js';
 import { sample } from '../dev/fake.mjs';
 
@@ -34,10 +34,10 @@ const both = o => o.kinds.includes('公車') && o.kinds.includes('捷運');
 const mix = (D, A = HOME, B = WORK, s = S, at = c) => plan(D, s, A, B, 'x', at).ok.filter(both);
 const names = list => list.map(o => o.legs.map(l => l.nm).join('>'));
 
-test('公車轉捷運：早到的排前面，最多 3 種，同一個轉乘站只留最早的', () => {
+test('公車轉捷運：早到的排前面，每條公車都列', () => {
   const D = world([['到乙', [121.5, 121.55], 25, 900], ['到甲慢', [121.5, 121.53], 25, 540], ['到甲快', [121.5, 121.53], 25, 240], ['到丁', [121.5, 121.59], 25, 2400], ['到丙', [121.5, 121.57], 25, 1500]]);
   const list = mix(D);
-  assert.deepEqual(names(list), ['到甲快>淡水信義線', '到乙>淡水信義線', '到丙>淡水信義線']);
+  assert.deepEqual(names(list), ['到甲快>淡水信義線', '到甲慢>淡水信義線', '到乙>淡水信義線', '到丙>淡水信義線', '到丁>淡水信義線']);
   assert.deepEqual(list.map(o => o.arr), list.map(o => o.arr).sort((a, b) => a - b));
   const [bus, train] = list[0].legs;
   assert.deepEqual([bus.y, train.x, train.y], ['到甲快-1', '甲', '戊']); assert.equal(train.src, '時刻表');
@@ -65,11 +65,11 @@ test('轉乘的公車查不到班次時是猜的：有別的走法就不列，�
   const D = world([early, ['直達', [121.62, 121.5], 25, 1200]]); assert.deepEqual(mix(D, WORK, HOME), []); assert.ok(plan(D, S, WORK, HOME, 'x', c).ok.length);
 });
 
-test('比現有最早的走法晚超過 5 分鐘就不列', () => {
+test('比現有最早的走法晚超過 20 分鐘就不列', () => {
   const ride = ['轉車', [121.5, 121.53], 25, 240], [alone] = mix(world([ride])), direct = s => ['直達', [121.5, 121.62], 25, s];
-  // 直達車第二站比第一站晚 5 分鐘，算出它幾點到，再挪到剛好差 5 分和 6 分
-  const base = plan(world([direct(600)]), S, HOME, WORK, 'x', c).ok.find(o => o.nm === '直達').arr, late = n => 600 + (alone.arr - base - n) * 60;
-  for (const [n, want] of [[5, 1], [6, 0]]) { const D = world([ride, direct(late(n))]), v = plan(D, S, HOME, WORK, 'x', c); assert.equal(alone.arr - v.ok[0].arr, n); assert.equal(v.ok.filter(both).length, want, '晚 ' + n + ' 分') }
+  // 直達車第二站比第一站晚 5 分鐘，算出它幾點到，再挪到剛好差 20 分和 21 分
+  const base = plan(world([direct(600)]), S, HOME, WORK, 'x', c).ok.find(o => o.nm === '直達').arr, late = n => 600 + (alone.arr - base - n) * 60, slow = 1500; // 整體往後挪 25 分鐘，才挪得出 20 分的差距
+  for (const [n, want] of [[20, 1], [21, 0]]) { const D = world([ride, direct(late(n))]), v = plan(D, S, HOME, WORK, 'x', c); assert.equal(alone.arr - v.ok[0].arr, n); assert.equal(v.ok.filter(both).length, want, '晚 ' + n + ' 分') }
 });
 test('關掉公車或捷運，就不找轉乘，也不抓公車檔', () => {
   const D = world([['到甲', [121.5, 121.53]]]);
@@ -124,4 +124,20 @@ test('真的資料：找得到轉乘，第二次算在 20 毫秒內', t => {
 test('多了轉乘，跟 TDX 要的東西一樣', () => {
   const all = { ...S, ot: true }, ask = (D, A, B) => needs(D, all, A, B, c).map(n => n.q + JSON.stringify(n.p));
   for (const [A, B] of REAL) { const D = sample(); plan(D, all, A, B, 'x', c); assert.deepEqual(ask(D, A, B), ask(sample({ bus: false }), A, B)) }
+});
+
+test('全部列出來：走過去來不及的那一班也看得到，接下來的班次一起給', () => {
+  const D = world([['快來了', [121.5, 121.62], 25, 60], ['晚一點', [121.5, 121.62], 25, 1500]]), v = plan(D, S, { lat: 25, lng: 121.505 }, WORK, 'x', c); // 離站牌約 500 公尺，要走 9 分鐘
+  const soon = v.ok.find(o => o.nm === '快來了'), later = v.ok.find(o => o.nm === '晚一點');
+  assert.equal(soon.times[0].t, c.now + 1); assert.ok(soon.w > 1); assert.equal(soon.soon, c.now + 1); assert.equal(soon.cat, 'bus');
+  assert.equal(later.times[0].t, c.now + 25); assert.equal(later.times[0].arr, later.arr);
+  const metro = plan(D, S, { lat: 25, lng: 121.531 }, WORK, 'x', c).ok.find(o => o.cat === 'metro'); assert.ok(metro.times.length > 1 && metro.times.every((x, i, a) => !i || x.t > a[i - 1].t));
+  assert.equal(v.best, undefined, '不替人挑');
+});
+test('地圖上的線：公車照站牌連，捷運照車站連，反方向也對', () => {
+  const D = world([['到甲', [121.5, 121.53], 25, 240]]), [o] = mix(D), [bus, train] = o.legs;
+  assert.deepEqual(shape(D, bus).map(p => p.lng), [121.5, 121.53]);
+  const go = shape(D, train), back = shape(D, { ...train, xid: train.yid, yid: train.xid });
+  assert.deepEqual([go[0].name, go.at(-1).name], [train.x, train.y]); assert.ok(go.length > 2);
+  assert.deepEqual(back.map(p => p.id), go.map(p => p.id).reverse());
 });

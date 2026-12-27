@@ -6,8 +6,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://wmts.nlsc.gov.tw; connect-src 'self' https://tcgbusfs.blob.core.windows.net; base-uri 'none'; form-action 'self'">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#74c1e3" media="(prefers-color-scheme:light)">
-<meta name="theme-color" content="#091729" media="(prefers-color-scheme:dark)">
+<meta name="theme-color" content="#d5ecf0" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#12283a" media="(prefers-color-scheme:dark)">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -21,17 +21,19 @@
   <div class="w">
     <div class="trip"><div><button id="from"></button><button id="dest"></button></div><button id="swap" aria-label="起點終點對調"><svg class="i"><use href="#i-swap"/></svg></button></div>
     <div class="row"><div id="to" role="group" aria-label="常去的地方"></div><button id="set" aria-label="設定"><svg class="i"><use href="#i-gear"/></svg></button></div>
-    <h1 id="big" aria-live="polite"></h1>
-    <p id="why"></p>
+    <div id="show" role="group" aria-label="篩選走法" hidden></div>
   </div>
-  <svg id="scene" viewBox="0 0 1600 260" preserveAspectRatio="xMidYMax slice" aria-hidden="true"></svg>
 </header>
+<section id="pane" aria-label="走法地圖" hidden><div id="live"></div><button id="whole"></button><p id="mapsay" role="status"></p></section>
 <main><div class="w">
   <p id="tell" role="status" hidden></p>
   <section id="ask"><span class="ic"><svg class="i"><use href="#i-loc"/></svg></span><p>用你的目前位置找路線？</p><p class="sub">不允許也能用，會先從「家」出發。</p><div class="btns"><button class="pri" id="yes">允許</button><button class="sec" id="no">先不要</button></div></section>
-  <h2>所有走法</h2>
+  <div class="top"><h1 id="big" aria-live="polite"></h1><button id="mapb" hidden></button></div>
+  <p id="why" hidden></p>
   <ul id="list"></ul>
+  <p id="key" class="sub" hidden><i class="dot"></i>即時<i class="dot est"></i>推算<i class="dot tt"></i>時刻表</p>
   <button id="more" hidden></button>
+  <ul id="nones" hidden></ul>
   <button id="find" hidden></button>
   <p id="findsay" class="sub" hidden></p>
   <p id="msg"></p>
@@ -61,8 +63,6 @@
 <dialog id="ds" aria-labelledby="dst"><div>
   <div class="dh"><h2 id="dst">設定</h2><button data-x>完成</button></div>
   <div class="box"><label class="chk"><span>允許用目前位置找路線</span><input type="checkbox" id="oloc"></label></div>
-  <h4>要搭哪些車</h4>
-  <div class="box"><label class="chk"><span>捷運</span><input type="checkbox" id="om"></label><label class="chk"><span>公車</span><input type="checkbox" id="ob"></label><label class="chk"><span>臺鐵</span><input type="checkbox" id="ot"></label></div>
   <h4>你的習慣</h4>
   <div class="box"><div class="set"><span>走到站最多</span><span class="num"><button data-n="max" data-d="-1" aria-label="減少">−</button><output id="vmax" class="n"></output><button data-n="max" data-d="1" aria-label="增加">+</button></span></div>
   <div class="set"><span>提早到站</span><span class="num"><button data-n="buf" data-d="-1" aria-label="減少">−</button><output id="vbuf" class="n"></output><button data-n="buf" data-d="1" aria-label="增加">+</button></span></div></div>
