@@ -16,7 +16,8 @@ export function packStops(stopRows, routeRows, city, at) {
   }
   return { at, city, names, routes: [...routes.values()] };
 }
-export const countStops = p => p.routes.reduce((n, r) => n + r[2].length + r[3].length, 0);
+export const countStops = p => p.routes.reduce((total,r) =>
+  total + r.slice(p.v===2 ? 4 : 2).reduce((n,direction)=>n+direction.length,0),0);
 
 // 展開成每個方向一條路線，另外依路線名做索引。
 // 全台的檔案（v 是 2）每列是 [RouteUID, 路線名, SubRouteUID, 支線名, 去程, 返程]，站牌代碼是 StopUID。
@@ -28,7 +29,17 @@ export function openStops(p, city = p.city) {
     const [route, base] = row, sub = v2 ? row[2] : undefined, name = v2 && row[3] || base;
     row.slice(v2 ? 4 : 2).forEach((list, dir) => {
       if (list.length < 2) return;
-      const r = { route, name, dir, city, stops: list.map(([id, n, lat, lng]) => ({ id, name: p.names[n], lat: lat / E5, lng: lng / E5 })) };
+      // 展開時記下站牌邊界，換起訖點時先排除整條都走不到的路線。
+      let south=90, west=180, north=-90, east=-180;
+      const stops=list.map(([id,n,y,x])=>{
+        const lat=y/E5,lng=x/E5;
+        if (lat<south) south=lat;
+        if (lat>north) north=lat;
+        if (lng<west) west=lng;
+        if (lng>east) east=lng;
+        return {id,name:p.names[n],lat,lng};
+      });
+      const r = {route,name,dir,city,stops,south,west,north,east};
       if (v2) r.sub = sub;
       routes.push(r); index(name, r); if (base !== name) index(base, r);
     });
@@ -38,6 +49,8 @@ export function openStops(p, city = p.city) {
 
 // 到站時間：Map(站牌代碼 → { st, at, t })。st 0 有倒數、1 還沒發車、2 交管不停、3 末班已過、4 今天沒開
 // 檔案裡的 GoBack 是發車狀態（2 是還沒發車），不是方向，所以只用站牌代碼對。want 有給就只留那些站
+// 延誤和倒數只接受數值或數字字串。空字串、布林值都不能當作零。
+export const validNumber = value => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
 export function readEta(json, want) {
   const m = /^(\d{4})\/(\d\d)\/(\d\d) (\d\d:\d\d:\d\d)$/.exec(json?.EssentialInfo?.UpdateTime || '');
   if (!m || !Array.isArray(json.BusInfo)) throw new Error('公車檔的格式和預期不同');
@@ -45,7 +58,7 @@ export function readEta(json, want) {
   for (const r of json.BusInfo) {
     if (want && !want.has(r.StopID)) continue;
     const s = Number(r.EstimateTime);
-    if (r.EstimateTime == null || r.EstimateTime === '' || !Number.isFinite(s)) continue;
+    if (!validNumber(r.EstimateTime)) continue;
     rows.set(r.StopID, s >= 0 ? { st: String(r.GoBack) === '2' ? 1 : 0, at, t: at + s * 1000 } : { st: s >= -4 ? -s : 4, at, t: null });
   }
   return { at, rows };

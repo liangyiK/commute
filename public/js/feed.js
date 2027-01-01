@@ -9,13 +9,13 @@ export function feeder({ D, ask, openEta, loadPacks, look, save = () => {}, chan
   const fly = new Set(), loading = new Set();
   const F = { fly, loading, ready: false, stop: '', hold: 0, tell: '', noapi: false, finding: null };
 
-  // 公車到站直接抓公開檔，跟 TDX 忙不忙無關。連續失敗兩次就改問 TDX（needs 會排），五分鐘後再試
+  // 雙北公車直接抓公開檔。網頁連續失敗兩次就先看班表，五分鐘後再試公開檔。
   async function open(city, o) {
     try { D.eta[city] = readEta(await openEta(city)); o.fails = 0 } catch { if (++o.fails >= 2) o.next = now() + REST }
     o.busy = false; changed(); pump();
   }
   // 起點終點附近還沒載的檔。剛剛沒載成的過一分鐘再試
-  const lacking = (A, B) => loadPacks ? wantPacks(D, [A, B]).filter(k => !loading.has(k.f) && !(now() - D.failed.get(k.f) < 6e4)) : [];
+  const lacking = (A, B) => loadPacks ? wantPacks(D, [A, B], look().S.departure > now(), now()).filter(k => !loading.has(k.f) && !(now() - D.failed.get(k.f) < 6e4)) : [];
   async function packs(list) {
     for (const k of list) loading.add(k.f);
     try { await loadPacks(D, list, now()) } finally { for (const k of list) loading.delete(k.f); changed(); pump() }
@@ -25,7 +25,7 @@ export function feeder({ D, ask, openEta, loadPacks, look, save = () => {}, chan
     if (!F.ready || hidden) return;
     const more = lacking(A, B);
     if (more.length) packs(more);
-    if (loading.size) return; // 檔案載完再決定要抓什麼，免得向 TDX 要手邊就有的東西
+    if (loading.size || S.departure > now()) return; // 檔案載完再決定要抓什麼，免得向 TDX 要手邊就有的東西
     for (const city of busCities(D, S, A, B)) {
       const o = D.open[city] ||= { fails: 0, next: 0, busy: false };
       if (o.busy || now() < o.next) continue;
@@ -43,7 +43,7 @@ export function feeder({ D, ask, openEta, loadPacks, look, save = () => {}, chan
     if (r.error === 'busy') F.hold = Math.max(F.hold, now() + Math.max(3, r.wait || 20) * 1000);
     else if (LOCKED.includes(r.error)) { if (!F.stop) { F.stop = r.error; locked(r.error) } }
     else if (r.error === 'noapi') { F.noapi = true; F.hold = now() + NOAPI }
-    else if (r.error === 'offline' || r.error === 'down') { F.hold = now() + 15e3; F.tell = r.msg + '，15 秒後再試。' }
+    else if (r.error === 'offline' || r.error === 'down') { F.hold = Math.max(F.hold, now() + 15e3); F.tell = r.msg + '，稍後自動重試。' }
     else return false;
     return true;
   }
@@ -51,7 +51,7 @@ export function feeder({ D, ask, openEta, loadPacks, look, save = () => {}, chan
     const r = await ask(n.q, n.p), t = now();
     fly.delete(k);
     if (r.raw) {
-      F.tell = ''; F.noapi = false;
+      if (now() >= F.hold) { F.tell = ''; F.noapi = false }
       try { D.put(n.q, n.p, r.raw, r.at, t); if (LASTS(n.q)) save(n.q, n.p, r.raw, r.at) } catch { D.miss(n.q, n.p, t, 6e5, '格式和預期不同') }
     } else if (!trouble(r)) D.miss(n.q, n.p, t, LASTS(n.q) ? 6e5 : 12e4, r.msg);
     changed(); pump();
@@ -61,7 +61,7 @@ export function feeder({ D, ask, openEta, loadPacks, look, save = () => {}, chan
   const done = (f, state, msg) => { if (F.finding !== f) return; F.finding = state ? { ...f, state, msg } : null; changed(); pump() };
   async function find(A, B) {
     if (F.finding?.state === 'busy') return;
-    const f = F.finding = { a: { lat: A.lat, lng: A.lng }, b: { lat: B.lat, lng: B.lng }, state: 'busy' };
+    const f = F.finding = { a: { lat: A.lat, lng: A.lng }, b: { lat: B.lat, lng: B.lng }, transient:!!(A.gps || B.gps), state: 'busy' };
     const left = () => Math.ceil((F.hold - now()) / 1000);
     if (F.stop) return done(f, 'fail');
     if (left() > 0) return done(f, 'fail', F.noapi ? '' : `${left()} 秒後再按一次。`);
@@ -72,13 +72,19 @@ export function feeder({ D, ask, openEta, loadPacks, look, save = () => {}, chan
     let v;
     try { v = PARSE.route(r.raw) } catch { return done(f, 'fail') }
     if (!v.length) return done(f, 'none');
-    D.saved = remember(D.saved, { a: f.a, b: f.b, at: now(), v }); D.v++; keepRoutes(D.saved);
+    D.saved = remember(D.saved, { a:f.a, b:f.b, at:now(), v, transient:f.transient }); D.v++;
+    if (!f.transient) keepRoutes(D.saved.filter(x=>!x.transient));
     done(f, foundWays(D, A, B).length ? '' : 'none');
   }
 
   const unlock = () => { F.stop = ''; F.hold = 0; F.tell = ''; F.noapi = false };
   const reset = () => { unlock(); F.finding = null; D.clear() };
   // 還在等第一批資料嗎
-  const waiting = () => { const { S, A, B } = look(); return !F.ready || loading.size > 0 || lacking(A, B).length > 0 || Object.values(D.open).some(o => o.busy) || !F.stop && !F.noapi && (fly.size > 0 || now() < F.hold || needs(D, S, A, B, clock(now())).length > 0) };
+  const waiting = () => {
+    const { S, A, B } = look();
+    if (!F.ready || loading.size > 0 || lacking(A, B).length > 0) return true;
+    return !(S.departure > now()) && (Object.values(D.open).some(o => o.busy)
+      || !F.stop && !F.noapi && (fly.size > 0 || now() >= F.hold && needs(D, S, A, B, clock(now())).length > 0));
+  };
   return Object.assign(F, { pump, find, unlock, reset, waiting });
 }

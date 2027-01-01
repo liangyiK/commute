@@ -1,293 +1,462 @@
-import { esc, hm, by, bare, dist, clock, Data, plan, shape, needs, network, foundFor, busAreas, CITY, LASTS } from './core.js';
-import { ask, openEta, load, loadPacks, save, wipe, refreshStops, getPass, setPass } from './api.js';
+import { Data, CITY, dist, esc, hm, plan, network } from './core.js';
+import { load, loadPacks, ask, openEta, getPass, setPass, verifyPass, save, refreshStops, wipe } from './api.js';
 import { feeder } from './feed.js';
+import { restore, legacyPins, coverage, savedState, reverse, choose, pointKey, tripClock, atTaipei, localTime, failedPacks, orderRows, firstService, MODES, SORTS, SYSTEMS, CITIES } from './journey.js';
+import { boarding, legTitle, card, icon, unavailable, comparison, compareTable, stationTitle } from './cards.js';
+import { travelMap } from './map.js';
+import { placePicker, shortcut } from './picker.js';
 
-const $ = i => document.getElementById(i), KEY = 'commute-1', ROUTES = 'commute-routes';
-const fresh = () => ({ from: 'home', to: 'work', loc: null, asked: false, max: 15, buf: 2, om: true, ob: true, ot: true, pin: [], walk: {}, open: '', show: 'all', map: false, spots: { home: null, work: null }, tmp: null });
-let S = fresh(), mode = 'from', me = null, more = false, only = '', tell = '', editing = null; // only 是只看某一個上車站
-const D = new Data(), html = new Map();
-
-/* ---- 小工具 ---- */
-const set = (id, h) => { if (html.get(id) !== h) { html.set(id, h); $(id).innerHTML = h } }; // 內容沒變就不重畫，免得手指按到一半跳掉
-const ic = k => `<svg class="i" aria-hidden="true"><use href="#i-${k}"/></svg>`;
-const pic = id => ({ loc: 'loc', home: 'home', work: 'work' })[id] || 'place';
-const mic = { 捷運: 'metro', 公車: 'bus', 臺鐵: 'rail', 走路: 'walk' }, lic = { metro: 'metro', bus: 'bus', rail: 'rail' };
-const NAME = { home: '家', work: '公司', loc: '目前位置' };
-const place = id => { const p = id === 'loc' ? me : id === 'tmp' ? S.tmp : S.spots[id]; return { id, n: NAME[id] || p?.n || '地圖上的位置', at: p && Number.isFinite(p.lat) ? { lat: p.lat, lng: p.lng } : null } };
-// 捷運站加上臺鐵站；同名的只留捷運站
-const stations = () => { const M = network(D).all, had = new Set(M.map(s => bare(s.name))); return [...M, ...(D.get('tra-station') || []).filter(s => !had.has(bare(s.name)))] };
-const station = p => { let b = null; for (const s of stations()) { const m = dist(p, s); if (m < (b?.m ?? 1500)) b = { m, n: s.name } } return b ? b.n : '' };
-const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(S)) } catch {} };
-const fromKey = () => S.from === 'loc' && me ? me.lat.toFixed(3) + ',' + me.lng.toFixed(3) : S.from;
-
-/* ---- 抓資料：什麼時候抓什麼寫在 feed.js ---- */
-const F = feeder({
-  D, ask, openEta, save,
-  loadPacks: (d, list, at) => loadPacks(d, list, at).then(() => { refreshStops(d).then(draw) }),
-  look: () => ({ S, A: place(S.from).at, B: place(S.to).at, hidden: document.hidden }),
-  changed: () => draw(),
-  keepRoutes: v => { try { localStorage.setItem(ROUTES, JSON.stringify(v)) } catch {} },
-  locked: why => { if (why === 'pass') askPass(!!getPass()) },
+const $ = id => document.getElementById(id);
+const KEY = 'commute-1', ROUTES = 'commute-routes';
+const read = (key,fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback } };
+const write = (key,value) => { try { localStorage.setItem(key,JSON.stringify(value)) } catch {} };
+const set = (id,html) => {
+  const box = $(id);
+  if (memory.get(id) === html) return;
+  memory.set(id,html); box.innerHTML = html;
+};
+const memory = new Map(), d = new Data();
+let s = restore(read(KEY,{})), selected = '', only = '', notice = '', visible = [], tomorrow = null;
+let access = getPass() ? '' : 'pass', picker, map, warm, beforePick = '', lastSoon = {};
+let scrollTop = null, pairKeys = [], exampleRevision=0, authRevision=0, coverageNotes=[];
+const routes = read(ROUTES,[]);
+if (Array.isArray(routes)) d.saved = routes;
+if (s.departure && s.departure <= Date.now()) s.departure = null;
+const persist = () => write(KEY,savedState(s));
+const feed = feeder({
+  D:d, ask, openEta, save,
+  loadPacks:async (data,list,at) => { await loadPacks(data,list,at); refreshStops(data).then(draw) },
+  look:() => ({S:s, A:s.from, B:s.to, hidden:document.hidden || !!picker?.active}),
+  changed:draw, keepRoutes:v=>write(ROUTES,v),
+  locked:why=>{ access = why; draw() }
 });
-
-/* ---- 畫面 ---- */
-const STOP = { nopass: '網站還沒設定通行碼，到 Cloudflare 加上 SITE_PASS，再重新部署一次。', nokey: '網站還沒放 TDX 金鑰，到 Cloudflare 加上 TDX_ID 和 TDX_SECRET，再重新部署一次。', key: 'TDX 不收這組金鑰，檢查 TDX_ID 和 TDX_SECRET 有沒有貼錯。', pass: '還沒輸入正確的通行碼。', noapi: '網站後端沒有回應，晚一點會再試。' };
-// TDX 用不了時，說清楚少了什麼。公車到站和內建的時刻表不受影響
-function notice() {
-  const why = STOP[F.stop || (F.noapi ? 'noapi' : '')], out = [tell, F.tell].filter(Boolean).map(esc);
-  const far = busAreas(D).some(c => !CITY.includes(c)) ? '雙北以外的公車看時刻表。' : '';
-  const lost = D.trains ? '少了捷運倒數、臺鐵誤點和「找更多走法」。臺鐵班次看時刻表。' : '少了捷運倒數、臺鐵班次和「找更多走法」。';
-  if (why) out.push(esc(why) + (D.get('metro-timetable', { sys: 'TRTC' }) ? '公車到站和捷運時刻表照常顯示，' + lost + far : '公車到站照常顯示，捷運和臺鐵暫時沒有。' + far));
-  if (F.stop === 'pass') out.push('<button class="pri" data-do="pass">輸入通行碼</button>');
-  return out.join('<br>');
+if (access) feed.stop = access;
+const examples = [
+  ['府中','松山','TRTC:BL06','TRTC:G19','轉乘與直達','metro'],
+  ['浮洲','松山','1030','TRTC:G19','臺鐵與捷運','rail'],
+  ['美麗島','高雄車站','KRTC:R10','KRTC:R11','公車與步行','bus']
+];
+$('examples').innerHTML = examples.map(([a,b,,,hint,k],i) =>
+  '<button data-try="' + i + '"><span class="exampleIcon ' + k + '">' + icon(k) + '</span><span>' + a + ' <i>→</i> ' + b +
+  '</span><small>' + hint + '</small>' + icon('arrow') + '</button>').join('');
+$('sort').innerHTML = Object.entries(SORTS).map(([id,n])=>'<option value="' + id + '">' + n + '</option>').join('');
+function header() {
+  for (const [id,p,word] of [['from',s.from,'起點'],['dest',s.to,'終點']]) {
+    set(id,'<span class="pointDot"></span><span class="fieldName">' + word + '</span><span class="value' +
+      (p ? '' : ' hint') + '">' + (p ? esc(p.n) : '搜尋或在地圖上選') + '</span>' + (p ? '<small>' + esc(p.detail) + '</small>' : icon('search')));
+    $(id).setAttribute('aria-label', p ? word + ' ' + p.n + (p.detail ? ' ' + p.detail : '') : '選擇' + word);
+  }
+  $('swap').disabled = !(s.from || s.to);
+  $('again').hidden = $('swap').disabled;
+  $('brandName').hidden = !$('again').hidden;
+  $('dateText').textContent = s.departure ? localTime(s.departure).slice(5).replace('-','/').replace('T',' ') : '現在出發';
+  $('access').textContent = access === 'pass' ? '開啟即時資料' : '即時資料設定';
+  $('sort').value = s.order;
 }
-const SHOW = { all: '全部', pin: '常搭', bus: '公車', metro: '捷運', rail: '臺鐵', mix: '公車轉乘' };
-const fits = (o, k) => k === 'all' || (k === 'pin' ? o.pinned : o.cat === k);
-// 公車每條路線固定一種顏色，清單和地圖才對得起來；捷運用官方的線色
-const PAINT = ['#006d64', '#b0490f', '#6b4fb3', '#2b6cb0', '#a0307a', '#567300', '#8a5a00', '#0b7285'];
-const color = l => l?.k === 'bus' ? PAINT[[...l.nm].reduce((h, x) => h * 31 + x.charCodeAt() >>> 0, 7) % 8] : l?.c || '#51666f';
-const stop = l => l.k === 'metro' ? '捷運' + l.x.replace(/站$/, '') + '站' : l.k === 'rail' ? l.x.replace(/(車站|站)$/, '') + '車站' : l.x;
-const from = o => o.legs.length ? stop(o.legs[0]) : '';
-const left = (t, c) => t <= c.now ? '進站中' : t - c.now < 60 ? t - c.now + ' 分' : hm(t);
-const BIG = /(\d[\d:]*)/;
-
-// 還不能列清單時說明原因；能列就只寫有幾種
-function head(v, seen, A) {
-  const say = (big, why = '') => { set('big', big); set('why', why); $('why').hidden = !why };
-  const miss = [S.from, S.to].find(i => i !== 'loc' && !place(i).at);
-  if (miss) return say(`先選${NAME[miss] || '地點'}的位置`, `<button class="pri" data-do="${miss}">在地圖上選</button>`);
-  if (!A) return say('正在找你的位置', '<span>找不到的話，可以改從「家」出發。</span>');
-  if (!v.ok.length) return F.waiting() ? say('正在抓班次', '<span>第一次查這條路線會久一點。</span>') : say('現在沒有車', `<span>${v.none.length ? '附近的路線現在都沒有車。' : '到設定把「走到站最多」調大試試。'}</span>`);
-  if (!seen.length) return say(S.show === 'pin' ? '這段路沒有你常搭的車' : '這段路沒有' + SHOW[S.show], '<button class="pri" data-do="all">看全部</button>');
-  say(`${seen.length} 種走法`);
+function intro() {
+  const word = !s.from ? '起點' : '終點';
+  $('introLive').hidden = access !== 'pass' || !!s.departure;
+  $('introTitle').textContent = !s.from ? '這趟從哪裡出發？' : '這趟要去哪裡？';
+  $('introHelp').textContent = '搜尋' + word + '或直接點地圖，不需要開啟定位。';
+  const buttons = Object.entries(s.spots).map(([id,p])=>'<button data-short="' + esc(id) + '">' +
+    icon(id === 'home' || id === 'work' ? id : 'place') + esc(p?.n || (id === 'home' ? '設定家' : '設定公司')) + '</button>').join('');
+  set('shortcuts',buttons);
 }
-function item(o, c) {
-  const op = S.open === o.key, l = o.legs[0], [x, ...later] = o.times, col = color(l);
-  if (!l) return `<li style="--c:${col}"><div class="head"><span class="ic">${ic('walk')}</span><span class="mid"><h3>走路</h3><span class="sub">不用等車</span></span><span class="cd"><span><b class="n">${o.w}</b> 分</span></span></div></li>`;
-  const big = x ? left(x.t, c).replace(BIG, '<b class="n">$1</b>') : o.every ? `<small>約每</small> <b class="n">${o.every}</b> 分` : `<b class="n">${hm(o.board)}</b>`;
-  const near = later.every(y => y.t - c.now < 60), next = later.length ? '再來 ' + (near ? later.map(y => y.t - c.now).join('、') + ' 分' : later.map(y => left(y.t, c)).join('、')) : x && o.every ? `再來約每 ${o.every} 分` : x ? '後面還不知道' : '看班距估的';
-  const dot = { 即時: '', 推算: ' est', 時刻表: ' tt' }[x?.src || '推算'];
-  return `<li style="--c:${col}"><button class="head" data-open="${esc(o.key)}" aria-expanded="${op}"><span class="ic">${ic(mic[o.kind])}</span><span class="mid"><h3>${esc(o.nm)}</h3><span class="sub">${esc(from(o))}<br>走 ${o.w} 分，${o.legs.length > 1 ? '含轉車' : '搭'} ${o.ride} 分</span></span><span class="cd"><span><i class="dot${dot}"></i>${big}</span><small>${next}</small></span></button>${op ? more1(o, c, col) : ''}</li>`;
+const packTitle = k => {
+  const regional = k.id?.startsWith('InterCity-');
+  const name = CITIES[k.id] || SYSTEMS[k.id] || (regional ? (CITIES[k.id.slice(10)] || '')+'客運' : k.id || '');
+  return k.kind === 'tra' ? '臺鐵班表' : name + ({ bus:regional?'路線':'公車路線',sched:regional?'班表':'公車班表',metro:'路網' }[k.kind] || '');
+};
+const baseErrors = () => ['index','days','rail'].filter(k=>d.failed.has(k));
+function retryBase() {
+  if (baseErrors().length) warm = warm.then(()=>load(d,{retry:true}));
+  return warm;
 }
-function more1(o, c, col) {
-  const cars = o.legs.length === 1 && o.times.length ? `<ul class="cars">${o.times.map(x => `<li><b class="n">${hm(x.t)}</b><span>${x.t <= c.now ? '進站中' : x.t - c.now + ' 分後'}，${esc(x.note && x.note !== x.src ? x.note + '，' + x.src : x.src)}</span><span>約 <b class="n">${hm(x.arr)}</b> 到</span></li>`).join('')}</ul>` : '';
-  const steps = [], change = (p, l) => p.y === l.x || l.k !== 'bus' && bare(p.y) === bare(l.x) ? '轉乘和等車，' : `走到${esc(stop(l))}轉車，連等車`; // 不在同一個地方上車時，要寫去哪裡搭
-  o.legs.forEach((l, i) => { if (i) steps.push([l.at - l.tr, `${change(o.legs[i - 1], l)}約 ${l.tr} 分鐘`]); steps.push([l.at, `在${esc(stop(l))}搭${esc(by(l.nm).replace(/^搭/, ''))}${l.note && l.note !== l.src ? `（${esc(l.note)}）` : ''}到${esc(l.y)}，${l.d} 分鐘${l.src ? '' : '，等車先抓 8 分鐘'}`, color(l)]) });
-  steps.push([o.off, `下車，走 ${o.e} 分鐘`], [o.arr, `到${esc(place(S.to).n)}`]);
-  return `<div class="det">${cars}<ol class="steps">${steps.map(s => `<li${s[2] ? ` class="r" style="--c:${s[2]}"` : ''}><b class="n">${hm(s[0])}</b><span>${s[1]}</span></li>`).join('')}</ol><div class="btns"><button class="sec" data-pin="${esc(o.kind + o.nm)}" aria-pressed="${o.pinned}">${ic('pin')}${o.pinned ? '取消常搭' : '設成常搭'}</button><button class="sec see" data-see="1">在地圖上看</button></div>${o.wk ? `<div class="adj"><span>你走到站要幾分鐘</span><span class="num"><button data-w="${esc(o.wk)}" data-v="${o.w - 1}" aria-label="減少">−</button><output class="n">${o.w} 分</output><button data-w="${esc(o.wk)}" data-v="${o.w + 1}" aria-label="增加">+</button></span></div>` : ''}</div>`;
+function notices(c) {
+  const notes = [];
+  if (notice) notes.push(esc(notice));
+  const errors = failedPacks(d,[s.from,s.to],c.scheduled);
+  const titles = [...errors.map(packTitle), ...baseErrors().map(k=>({index:'地區資料目錄',days:'假日資料',rail:'軌道路網'})[k])];
+  if (titles.length) {
+    const effect = s.from && s.to ? '部分方案未列出。' : '部分地點可能搜尋不到。';
+    notes.push(esc(titles.join('、')) + '載入失敗，' + effect + '<button data-retry>重試</button>');
+  }
+  if (s.from && s.to) {
+    if (c.scheduled) {
+      notes.push('指定時間 · 僅用班表及推算 <button data-now>回到現在</button>');
+    } else {
+      const why = feed.stop || (feed.noapi && 'noapi');
+      if (why === 'pass') notes.push('班表及雙北公車公開資料 <button data-auth>開啟即時到站與誤點</button>');
+      else if (why) notes.push('即時服務暫時無法使用，先看班表及雙北公開資料。');
+      if (feed.tell) notes.push(esc(feed.tell));
+      else if (feed.hold > Date.now() && !feed.noapi) notes.push('服務忙碌，稍後自動重試。');
+      const bad = CITY.filter(k=>d.open[k]?.fails && d.bus[k] && !d.open[k].busy);
+      if (bad.length && d.index?.some(k => bad.includes(k.id) && k.box && [s.from,s.to].some(p=>p.lat >= k.box[0] && p.lat <= k.box[2] && p.lng >= k.box[1] && p.lng <= k.box[3])))
+        notes.push('雙北公車公開資料更新失敗，會自動重試。');
+    }
+    if (coverageNotes.length) notes.push(coverageNotes.map(esc).join(' '));
+  }
+  set('notices',notes.map(x=>'<p>' + x + '</p>').join(''));
+}
+function showRows(rows,c) {
+  const active = rows.find(o => o.key === selected);
+  if (!active) selected = '';
+  $('mapReturn').textContent = active ? '回到 ' + (active.arr == null ? '' : (active.arr-c.now)+' 分 · ') + active.nm + ' 詳情' : '返回行程清單';
+  if ($('compareDialog').open) showCompare(c);
+  const oldFocus = document.activeElement;
+  const focused = oldFocus?.closest('[data-key]')?.dataset.key;
+  const field = oldFocus?.dataset;
+  const list = rows.map(o=>card(o,c,o.key===selected,s,d)).join('');
+  if (memory.get('list') !== list) {
+    set('list',list);
+    if (focused) {
+      const node = findRow(focused);
+      const where = field.walk != null ? '[data-walk="' + field.walk + '"]' : field.pin != null ? '[data-pin]' : field.map != null ? '[data-map]' : '[data-open]';
+      node?.querySelector(where)?.focus({preventScroll:true});
+    }
+  }
+}
+const findRow = key => [...$('list').children].find(node=>node.dataset.key===key);
+function showCompare(c) {
+  if (pairKeys.some(k=>!visible.some(o=>o.key===k))) {
+    $('compareDialog').close(); notice = '班次已更新，請重新選擇要比較的行程。'; notices(c); return;
+  }
+  const pair = comparison(visible,pairKeys);
+  if (pair.length < 2) return;
+  pairKeys = pair.map(o=>o.key);
+  $('compareIntro').textContent = (stationTitle(s.from) + ' → ' + stationTitle(s.to)) + ' · ' + hm(c.now) + ' 出發';
+  for (const [i,id] of ['pairA','pairB'].entries()) {
+    set(id,visible.map(o=>{
+      const t = o.arr == null ? '待確認' : (o.arr - c.now) + ' 分';
+      const legs = o.legs.map(legTitle).join(' → ') || '步行';
+      const suffix = o.legs.length > 1 ? '（' + o.legs.slice(1).map(l=>l.x).join('、') + '轉乘）' : o.legs.length ? '（直達）' : '';
+      return '<option value="'+esc(o.key)+'"'+(o.key===pairKeys[1-i]?' disabled':'')+'>'+esc(t+' · '+legs+suffix)+'</option>';
+    }).join(''));
+    $(id).value = pairKeys[i];
+  }
+  set('compareBody',compareTable(pair,c));
+  if (!$('compareDialog').open) {
+    $('compareScroll').scrollTop = 0;
+    $('compareDialog').showModal();
+  }
+}
+$('compare').onclick = () => {
+  pairKeys = selected ? [selected] : [];
+  showCompare(tripClock(s));
+};
+for (const [i,side] of ['A','B'].entries()) {
+  $('pair'+side).onchange = e=>{ pairKeys[i] = e.target.value; showCompare(tripClock(s)) };
+  $('view'+side).onclick = () => {
+    const key = pairKeys[i];
+    $('compareDialog').close();
+    openTrip(key,true);
+  };
+}
+$('mapReturn').onclick = () => {
+  sheet(1);
+  const block = findRow(selected);
+  $('results').scrollTop = block ? Math.max(0,block.offsetTop-5) : 0;
+};
+function limits(none,far,c) {
+  const opened = new Set([...$('unavailable').querySelectorAll('details[open]')].map(el=>el.dataset.group));
+  set('unavailable',unavailable(none,s,!!feed.stop));
+  for (const el of $('unavailable').querySelectorAll('details')) if (opened.has(el.dataset.group)) el.open = true;
+  $('far').hidden = !far.length;
+  $('far').textContent = far.length ? far.map(o=>o.nm).join('、') + '超過 ' + s.max + ' 分鐘步行上限，可到設定調整。' : '';
+  $('extras').hidden = !!c.scheduled || !s.from || !s.to || !!feed.stop && feed.stop !== 'pass';
+  const f = feed.finding && dist(feed.finding.a,s.from)<150 && dist(feed.finding.b,s.to)<150 ? feed.finding : null;
+  $('find').disabled = feed.finding?.state === 'busy';
+  $('find').textContent = ({busy:'查詢中…',none:'暫無其他走法，再試一次',fail:'查詢失敗，再試一次'})[f?.state] || '找更多走法';
+  $('findsay').textContent = f?.msg || '手動查詢會將起終點傳給 TDX 並使用點數。'+(s.from?.gps||s.to?.gps ? '定位查詢結果只留在本次頁面。' : '結果保留在此裝置。');
+}
+function routeMap() {
+  map?.draw({a:s.from,b:s.to,rows:picker?.active ? [] : visible,selected,c:tripClock(s),
+    editing:picker?.active,point:picker?.point,preview:picker?.preview});
 }
 function draw() {
-  const c = clock(), A = place(S.from), B = place(S.to), can = A.at && B.at;
-  const v = can ? plan(D, S, A.at, B.at, fromKey(), c) : { all: [], ok: [], far: [], none: [] };
-  const nr = S.from === 'loc' && me ? station(me) : '';
-  set('from', `<small>從</small><b>${esc(A.n)}${nr ? `（${esc(nr)}附近）` : ''}</b>`);
-  set('dest', `<small>到</small><b>${esc(B.n)}</b>`);
-  const ids = Object.keys(S.spots); if (!ids.includes(S.to)) ids.push(S.to);
-  set('to', ids.map(i => `<button data-to="${esc(i)}" aria-pressed="${i === S.to}">${ic(pic(i))}${esc(place(i).n)}</button>`).join(''));
-  $('ask').hidden = S.asked;
-  const note = notice(); $('tell').hidden = !note; set('tell', note);
-  // 快來的排前面，常搭的再往前。要挑哪一班由你決定，走過去來不及的也照列
-  const rows = [...v.ok].sort((a, b) => b.pinned - a.pinned || a.soon - b.soon || a.arr - b.arr);
-  if (only && !rows.some(o => from(o) === only)) only = '';
-  const seen = rows.filter(o => fits(o, S.show) && (!only || from(o) === only)), direct = seen.filter(o => o.cat !== 'mix'), mix = seen.filter(o => o.cat === 'mix');
-  head(v, seen, A.at);
-  $('show').hidden = !rows.length;
-  set('show', (only ? `<button data-only="" aria-pressed="true">只看${esc(only)} ✕</button>` : '') + Object.keys(SHOW).map(k => [k, rows.filter(o => fits(o, k)).length]).filter(([k, n]) => n || k === S.show).map(([k, n]) => `<button data-show="${k}" aria-pressed="${k === S.show}">${SHOW[k]} <span class="n">${n}</span></button>`).join(''));
-  set('list', direct.map(o => item(o, c)).join('') + (mix.length && direct.length ? '<li class="gap"><h2>公車轉乘</h2></li>' : '') + mix.map(o => item(o, c)).join(''));
-  $('more').hidden = !v.none.length; $('more').textContent = more ? '收起來' : `現在沒有車的 ${v.none.length} 條路線`; $('more').setAttribute('aria-expanded', more);
-  $('nones').hidden = !more || !v.none.length; set('nones', more ? v.none.map(o => `<li><b>${esc(o.nm)}</b><span>${esc(o.why || '')}</span></li>`).join('') : '');
-  finder(A.at, B.at);
-  const m = [], lack = can && !F.stop && !F.noapi ? needs(D, S, A.at, B.at, c).filter(n => LASTS(n.q) && !D.row(n.q, n.p)?.v).length : 0;
-  if (lack) m.push(`還有 ${lack} 項資料在抓，TDX 每分鐘限 5 次，先用手邊的算。`);
-  if (v.far.length) m.push(`${v.far.map(o => o.nm).join('、')}要走超過 ${S.max} 分鐘，沒有列出來。`);
-  const at = Math.max(0, ...[...D.m].filter(([k]) => /^(metro-live|bus-eta)/.test(k)).map(([, r]) => r.v ? r.at : 0), ...Object.values(D.eta).map(e => e.at));
-  if (at && c.ms - at < 36e5) m.push(`即時資料 ${hm(clock(at).min)} 更新。`);
-  $('msg').textContent = m.join(''); $('key').hidden = !seen.length;
-  $('oloc').checked = S.loc === true; $('vmax').textContent = S.max + ' 分'; $('vbuf').textContent = S.buf + ' 分';
-  $('mapb').hidden = !rows.length; $('mapb').textContent = S.map ? '收起地圖' : '看地圖';
-  chart(seen, can ? A.at : null, B.at, c);
-  keep();
-}
-// 「找更多走法」：只有按了才查
-function finder(A, B) {
-  const b = $('find'), off = !A || !B || F.stop && F.stop !== 'pass';
-  b.hidden = $('findsay').hidden = !!off;
-  if (off) return;
-  const f = F.finding && dist(F.finding.a, A) < 150 && dist(F.finding.b, B) < 150 ? F.finding : null;
-  b.disabled = F.finding?.state === 'busy';
-  b.textContent = { busy: '查詢中', none: '查不到別的走法，再找一次', fail: '沒查成功，再找一次' }[f?.state] || (foundFor(D.saved, A, B) ? '重新找走法' : '找更多走法');
-  $('findsay').textContent = f?.msg || '會用到 TDX 點數，每組起訖點查一次就會記住';
-}
-const redo = () => { draw(); F.pump() };
-
-/* ---- 走法地圖：清單上有的全部畫出來 ---- */
-const wide = matchMedia('(min-width:960px)');
-let chartMap = null, ink = null, drawn = '', framed = '', whole = false, last = null;
-const xy = p => [p.lat, p.lng];
-async function chart(rows, A, B, c) {
-  const on = !!(A && B && rows.length) && (wide.matches || S.map);
-  $('pane').hidden = !on; last = on ? rows : null;
-  if (!on) return;
-  try { await getLib() } catch { return set('mapsay', '地圖載不出來，清單照常可以用。') }
-  if (last !== rows) return; // 等地圖程式的時候又重畫過了
-  const L = window.L;
-  if (!chartMap) { chartMap = base('live', () => set('mapsay', '地圖底圖載不出來。')); ink = L.layerGroup().addTo(chartMap); chartMap.setView(xy(A), 15); chartMap.on('zoomend', () => { drawn = ''; if (last) draw() }) }
-  chartMap.invalidateSize({ pan: false });
-  const sel = rows.find(o => o.key === S.open), stops = new Map();
-  for (const o of rows) if (o.legs.length) { const n = from(o), p = shape(D, o.legs[0])[0]; if (p) { if (!stops.has(n)) stops.set(n, { n, p, rows: [] }); stops.get(n).rows.push(o) } }
-  // 點了某一種就看它的全程；沒點時先看附近的上車站
-  const frame = [xy(A), xy(B), S.show, only, S.open, whole, wide.matches].join();
-  if (frame !== framed) {
-    framed = frame;
-    const pts = sel ? [A, ...sel.legs.flatMap(l => shape(D, l)), B] : whole ? [A, ...rows.flatMap(o => o.legs.flatMap(l => shape(D, l))), B] : [A, ...[...stops.values()].map(s => s.p)];
-    chartMap.fitBounds(pts.map(xy), { paddingTopLeft: [84, 130], paddingBottomRight: [84, 34], maxZoom: 17, animate: false });
-  }
-  $('whole').hidden = !!sel; $('whole').textContent = whole ? '看上車站' : '看全程';
-  const list = [...stops.values()].map(s => ({ ...s, t: s.rows.map(o => [o.legs[0].nm, o.times[0] ? left(o.times[0].t, c) : o.every ? `約每 ${o.every} 分` : hm(o.board)]).filter((x, i, a) => a.findIndex(y => y[0] === x[0]) === i) }));
-  const sig = frame + JSON.stringify([rows.map(o => o.key), list.map(s => [s.n, s.t])]);
-  if (sig === drawn) return;
-  drawn = sig; ink.clearLayers();
-  const line = (pts, o) => L.polyline(pts.map(xy), { interactive: false, ...o }).addTo(ink);
-  for (const o of [...rows].reverse()) for (const l of o.legs) {
-    if (sel && o !== sel) continue;
-    const pts = shape(D, l); if (pts.length < 2) continue;
-    line(pts, { color: '#fff', weight: sel ? 10 : 7, opacity: .8 });
-    line(pts, { color: color(l), weight: sel ? 6 : 4, opacity: .9, dashArray: l.k === 'rail' ? '10 8' : null, interactive: true }).on('click', () => { S.open = o.key; draw(); $('list').querySelector('[aria-expanded=true]')?.scrollIntoView({ block: 'nearest' }) });
-  }
-  if (sel) { let p = A; for (const l of sel.legs) { const q = shape(D, l); if (!q.length) continue; line([p, q[0]], { color: '#0c2b3d', weight: 4, dashArray: '1 8' }); p = q.at(-1) } line([p, B], { color: '#0c2b3d', weight: 4, dashArray: '1 8' }) }
-  const mark = (p, html, cls, z = 0) => L.marker(xy(p), { icon: L.divIcon({ html, className: cls, iconSize: null }), zIndexOffset: z, keyboard: false });
-  mark(A, ic(pic(S.from)), 'end', 500).addTo(ink); mark(B, ic(pic(S.to)), 'end', 500).addTo(ink); // 站牌標籤要疊在這兩個上面
-  // 站牌擠在一起時，標籤會互相蓋住：快來的先放，放不下的只留一個點，放大地圖就會出現
-  const taken = [];
-  for (const s of list) {
-    if (sel && !s.rows.includes(sel)) continue;
-    const t = sel ? s.t.filter(x => x[0] === sel.legs[0].nm) : s.t, few = t.slice(0, 4), { x, y } = chartMap.latLngToContainerPoint(xy(s.p)), h = 34 + few.length * 20 + (t.length > 4 ? 18 : 0), box = [x - 78, y - h - 12, x + 78, y + 8];
-    const free = !taken.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
-    if (free) taken.push(box);
-    mark(s.p, free ? `<div class="flag"><strong>${esc(s.n)}</strong>${few.map(r => `<span><b>${esc(r[0])}</b><i>${esc(r[1])}</i></span>`).join('')}${t.length > 4 ? `<em>還有 ${t.length - 4} 條</em>` : ''}</div>` : `<div class="spot">${t.length}</div>`, 'at', free ? 2000 : 0).on('click', () => { only = only === s.n ? '' : s.n; S.open = ''; draw() }).addTo(ink);
-  }
-}
-
-/* ---- 目前位置 ---- */
-const other = id => id === 'home' ? 'work' : 'home';
-const locOff = () => { S.loc = false; S.asked = true; if (S.from === 'loc') S.from = other(S.to) };
-const locOn = () => { S.loc = true; S.asked = true; S.from = 'loc'; locate() };
-const where = () => new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude }), no, { enableHighAccuracy: true, timeout: 12e3, maximumAge: 3e4 }) : no({}));
-async function locate() {
-  try { const p = await where(); if (!me || dist(me, p) > 80) me = p; tell = '' } catch (e) {
-    if (e.code === 1) { locOff(); tell = '瀏覽器沒有給定位權限，先從「家」出發。要用目前位置，請到瀏覽器設定允許定位。' }
-    else if (!me) tell = '現在抓不到你的位置，可以點上面的起點改選地方。';
-  }
-  redo();
-}
-
-/* ---- 選地點 ---- */
-function rowsFor() {
-  $('dpt').textContent = mode === 'from' ? '從哪裡出發' : '要去哪裡';
-  const L = mode === 'from' ? [['loc', me && S.loc ? (station(me) || '已定位') + (station(me) ? '附近' : '') : '點一下就允許']] : [];
-  for (const i of Object.keys(S.spots)) { const p = place(i).at, n = p && station(p); L.push([i, p ? n ? n + '附近' : '' : '還沒設定', p ? '改位置' : '設定']) }
-  $('places').innerHTML = L.map(r => `<div><button data-p="${esc(r[0])}"><span class="ic">${ic(pic(r[0]))}</span><b>${esc(place(r[0]).n)}</b><span>${esc(r[1])}</span></button>${r[2] ? `<button data-edit="${esc(r[0])}" aria-label="${esc(place(r[0]).n)}${r[2]}">${r[2]}</button>` : ''}</div>`).join('') + `<div><button data-edit="new"><span class="ic">${ic('place')}</span><b>在地圖上選別的地方</b></button></div>`;
-}
-const pick = m => { mode = m; rowsFor(); $('dp').showModal() };
-function choose(id) {
-  if (id === 'loc') { $('dp').close(); S.open = ''; if (S.to === 'loc') S.to = 'work'; S.from = 'loc'; return locOn(), draw() }
-  if (!place(id).at) return edit(id);
-  if (mode === 'from') { if (id === S.to) S.to = S.from === 'loc' ? other(id) : S.from; S.from = id }
-  else { if (id === S.from) S.from = S.loc ? 'loc' : S.to; S.to = id }
-  S.open = ''; more = false; only = ''; if ($('dp').open) $('dp').close(); redo();
-}
-
-/* ---- 地圖 ---- */
-let map = null, spot = null, lib = null;
-const center = () => map ? (({ lat, lng }) => ({ lat, lng }))(map.getCenter()) : spot;
-const show = () => { const p = center(), n = p && station(p); $('where').textContent = p ? n ? `圖釘在${n.replace(/站$/, "")}站附近，直線 ${Math.round(dist(p, stations().find(s => s.name === n)))} 公尺` : '拖動地圖，把圖釘對準位置' : '' };
-const move = (p, z) => { spot = p; map?.setView([p.lat, p.lng], z || 17); show() };
-const getLib = () => lib ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'vendor/leaflet.js'; s.onload = ok; s.onerror = () => { lib = null; no() }; document.head.append(s) });
-function base(id, fail) {
-  const m = window.L.map(id, { zoomControl: true, attributionControl: true });
-  m.attributionControl.setPrefix(false);
-  let layer = 'EMAP';
-  const tiles = window.L.tileLayer('https://wmts.nlsc.gov.tw/wmts/{layer}/default/GoogleMapsCompatible/{z}/{y}/{x}', { layer, maxZoom: 19, attribution: '地圖：國土測繪中心' }).addTo(m);
-  tiles.on('tileerror', () => { if (layer === 'EMAP') { layer = tiles.options.layer = 'EMAP5_OPENDATA'; tiles.redraw() } else fail() });
-  return m;
-}
-async function edit(id) {
-  editing = id;
-  const isNew = id === 'new', own = !isNew && id !== 'home' && id !== 'work', p = isNew ? null : place(id).at;
-  $('dmt').textContent = isNew ? '選一個地方' : place(id).n + '在哪裡';
-  $('nmbox').hidden = !(isNew || own); $('nm').value = own ? place(id).n : ''; $('kill').hidden = !own; $('sq').value = '';
-  const names = () => { $('sts').innerHTML = [...new Set(stations().map(s => s.name))].map(n => `<option value="${esc(n)}">`).join('') };
-  names();
-  // 要能跳到任何一個車站，選地點時把全部的捷運檔和臺鐵檔都載進來
-  const lack = (D.index || []).filter(k => (k.kind === 'metro' || k.kind === 'tra') && !D.loaded.has(k.f));
-  if (lack.length) loadPacks(D, lack).then(() => { names(); show() });
-  spot = p || me || place('home').at || place('work').at || { lat: 25.0478, lng: 121.5170 };
-  $('dm').showModal(); show();
-  try {
-    await getLib();
-    if (!map) {
-      map = base('map', () => { $('where').textContent = '地圖載不出來，可以改用現在的位置或車站名。' });
-      map.on('moveend', show);
+  if (picker?.active) return;
+  const {from:a,to:b} = s, can = !!a && !!b, same = can && dist(a,b) < 12;
+  if (s.departure && s.departure <= Date.now()) { s.departure = null; persist() }
+  const c = tripClock(s);
+  document.body.dataset.stage = can ? 'results' : 'empty';
+  header();
+  $('intro').hidden = can;
+  if (!can) intro();
+  const v = can && !same ? plan(d,s,a,b,pointKey(a),c) : {ok:[],none:[],far:[]};
+  coverageNotes=can&&!same?coverage(d,v,c):[];
+  notices(c);
+  const rows = orderRows(v.ok,s.order);
+  const fits = (o,id) => id === 'all' || (id === 'pin' ? o.pinned : o.cat === id);
+  if (only && !rows.some(o=>boarding(o)===only)) only='';
+  const byStop = rows.filter(o=>!only || boarding(o)===only);
+  const choices = Object.entries(MODES).map(([k,n])=>[k,n,byStop.filter(o=>fits(o,k)).length]);
+  set('mode', choices.filter(([k,,n])=>k==='all'|| k===s.show || n || k==='pin' && s.pin.length).map(([k,n,m]) =>
+    '<option value="' + k + '">' + n + ' ' + m + '</option>').join(''));
+  $('mode').value = s.show;
+  visible = byStop.filter(o=>fits(o,s.show));
+  $('toolbar').hidden = !can;
+  $('compare').disabled = visible.length < 2;
+  $('count').textContent = visible.length > 1 ? '比較 ' + visible.length + ' 種' : visible.length ? '1 種走法' : '行程';
+  $('mode').hidden = $('sort').hidden = !rows.length;
+  $('only').hidden = !only;
+  $('only').textContent = '只看' + only + ' ×';
+  $('empty').hidden = !can || visible.length > 0;
+  if (can && !visible.length) {
+    const pending = feed.waiting(), uncertain = v.none.some(o=>!['closed','skipped','no-direct'].includes(o.state));
+    const noResults = uncertain || failedPacks(d,[a,b],c.scheduled).length || baseErrors().length || !c.scheduled && (feed.tell || feed.hold > Date.now());
+    const [title,msg,button] = same ? ['起終點非常接近','兩個地點相距不到 12 公尺，請確認位置。','<button class="sec" data-dest>重選終點</button>']
+      : rows.length ? ['沒有符合的走法','可清除交通方式與站牌限制。','<button class="sec" data-all>看全部</button>']
+      : pending ? ['正在比對班次','取得資料後會自動更新。','']
+      : noResults ? ['暫時無法確認班次','部分資料不完整，可查看下方原因或選擇其他時間。','<button class="sec" data-time>更改時間</button>']
+      : v.none.length ? ['本時段沒有可搭班次','可以查看其他日期或下方各路線狀態。','<button class="sec" data-time>更改時間</button>']
+      : ['附近未找到銜接路線','試試調整步行上限，或在地圖上移動起終點。','<button class="sec" data-settings>調整步行上限</button>'];
+    $('big').textContent = title; $('why').textContent = msg;
+    let next = '';
+    if (!same && !pending && !rows.length && (c.now >= 1260 || v.none.some(o=>o.state==='closed'))) {
+      const k = [d.v,pointKey(a),pointKey(b),c.date,s.buf,s.max].join('|');
+      if (lastSoon.k !== k) lastSoon = { k, value:firstService(d,s,a,b,c) };
+      tomorrow = lastSoon.value;
+      if (tomorrow) next = '<button class="pri" data-next>查看 ' + tomorrow.date.slice(5).replace('-','/') + ' 首班 ' + hm(tomorrow.board) + ' · ' + esc(tomorrow.title) + '</button>';
     }
-    map.invalidateSize(); move(spot, p ? 17 : 15);
-  } catch { $('where').textContent = '地圖載不出來，可以改用現在的位置或車站名。' }
-}
-function store() {
-  const p = center(), n = $('nm').value.trim(); if (!p) return;
-  let id = editing;
-  if (id === 'new') { if (n) { id = 'u' + Date.now(); S.spots[id] = { n, ...p } } else { id = 'tmp'; S.tmp = { n: '地圖上的位置', ...p } } }
-  else S.spots[id] = { n: NAME[id] || n || place(id).n, ...p };
-  const was = editing; editing = null; $('dm').close();
-  if (was === 'new' || !$('dp').open) { if (was === 'new') choose(id); else redo() } else { rowsFor(); redo() }
+    set('emptyActions',button+next);
+  }
+  showRows(visible,c);
+  if (can && !same) limits(v.none,v.far,c);
+  else { set('unavailable',''); $('extras').hidden = $('far').hidden = true }
+  routeMap();
+  if (scrollTop != null) { $('results').scrollTop = scrollTop; scrollTop = null }
 }
 
-/* ---- 通行碼 ---- */
-function askPass(wrong) { $('kerr').textContent = wrong ? '通行碼不對，再試一次。' : '就是你在 Cloudflare 設定的 SITE_PASS。'; if (!$('dk').open) $('dk').showModal() }
-$('kf').onsubmit = e => { e.preventDefault(); const v = $('ki').value.trim(); if (!v) return; setPass(v); $('ki').value = ''; $('dk').close(); F.unlock(); redo() };
-
-/* ---- 按鈕 ---- */
-$('from').onclick = () => pick('from'); $('dest').onclick = () => pick('to'); $('set').onclick = () => $('ds').showModal();
-$('swap').onclick = () => { const a = S.from === 'loc' ? other(S.to) : S.from; S.from = S.to; S.to = a; S.open = ''; only = ''; redo() };
-$('yes').onclick = () => { locOn(); draw() }; $('no').onclick = () => { locOff(); redo() };
-$('why').onclick = $('tell').onclick = e => { const d = e.target.closest('[data-do]')?.dataset.do; if (d === 'pass') askPass(false); else if (d === 'all') { S.show = 'all'; only = ''; draw() } else if (d) edit(d) };
-$('find').onclick = () => { if (F.stop === 'pass') return askPass(false); const A = place(S.from).at, B = place(S.to).at; if (A && B) F.find(A, B) };
-$('more').onclick = () => { more = !more; draw() };
-$('show').onclick = e => { const d = e.target.closest('button')?.dataset; if (!d) return; if (d.show) S.show = d.show; else only = ''; S.open = ''; draw() };
-$('mapb').onclick = () => { S.map = !S.map; draw() };
-$('whole').onclick = () => { whole = !whole; draw() };
-wide.onchange = () => draw();
-$('to').onclick = e => { const b = e.target.closest('button'); if (b) { mode = 'to'; choose(b.dataset.to) } };
-$('list').onclick = e => {
-  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
-  if (d.open) S.open = S.open === d.open ? '' : d.open;
-  if (d.pin) S.pin = S.pin.includes(d.pin) ? S.pin.filter(x => x !== d.pin) : [...S.pin, d.pin];
-  if (d.see) { S.map = true; scrollTo({ top: 0, behavior: 'smooth' }) }
-  if (d.w) S.walk[d.w] = Math.min(30, Math.max(1, +d.v));
+function redraw() { persist(); draw(); feed.pump() }
+function sheet(level) {
+  const levels = ['map','split','list'];
+  const i = Math.max(0,Math.min(2,level));
+  document.body.dataset.sheet = levels[i];
+  $('grip').setAttribute('aria-valuenow',i);
+  $('grip').setAttribute('aria-valuetext',['放大地圖','地圖與清單','展開清單'][i]);
+  $('mapReturn').hidden = i!==0;
+  $('mapb').setAttribute('aria-label',i === 2 ? '顯示地圖' : '展開清單');
+  $('mapb').innerHTML = icon(i === 2 ? 'map' : 'list');
+}
+const level = () => ['map','split','list'].indexOf(document.body.dataset.sheet);
+function changed() {
+  exampleRevision++;
+  selected = ''; only = ''; notice = ''; lastSoon = {};
+  scrollTop = 0;
+  sheet(1); redraw();
+}
+function begin(side,point=null,id='',settings=false) {
+  exampleRevision++;
+  beforePick = level();
+  picker.start(side,point,id,settings);
+  sheet(1);
+}
+function showSettings() {
+  $('vmax').textContent = s.max + ' 分';
+  $('vbuf').textContent = s.buf + ' 分';
+  $('savedPlaces').innerHTML = Object.entries(s.spots).map(([id,p])=>shortcut(p,id,true)).join('');
+  const old=legacyPins(s);
+  $('legacyPins').hidden=!old.length;
+  $('legacyPins').textContent=old.length ? '舊版常搭僅記錄名稱（'+old.join('、')+'）。請在對應路段重新按「設成常搭」，以區分上下車站。' : '';
+  $('authSettings').textContent = access === 'pass' ? '開啟即時資料' : '更新通行碼';
+  if (!$('ds').open) $('ds').showModal();
+}
+function openTrip(key,fromMap=false) {
+  selected = !fromMap && key===selected ? '' : key;
+  if (fromMap) sheet(1);
   draw();
-  const q = d.open ? `[data-open="${CSS.escape(d.open)}"]` : d.see ? '[data-see]' : d.pin ? `[data-pin="${CSS.escape(d.pin)}"]` : `[data-w="${CSS.escape(d.w)}"][aria-label="${b.getAttribute('aria-label')}"]`;
-  $('list').querySelector(q)?.focus({ preventScroll: true });
+  const block = findRow(key);
+  if (block && (fromMap || selected)) $('results').scrollTo({top:Math.max(0,block.offsetTop - 5)});
+}
+function filterStop(name) {
+  only = only === name ? '' : name; selected = ''; s.show = 'all';
+  scrollTop = 0; sheet(1); redraw();
+}
+function samplePoint(x,k) {
+  return {n:x.name,lat:x.lat,lng:x.lng,detail:k.includes(':') ? (SYSTEMS[x.sys] || x.sys)+' '+x.code : '臺鐵 '+x.id};
+}
+async function example(index) {
+  const request=++exampleRevision;
+  const button = $('examples').querySelector('[data-try="' + index + '"]');
+  button.disabled = true;
+  try {
+    await warm;
+    if (request!==exampleRevision) return;
+    const [,,start,end] = examples[index];
+    const ids = [start,end].filter(id=>id.includes(':')).map(id=>id.split(':')[0]);
+    await loadPacks(d,(d.index || []).filter(k=>(k.kind==='metro' && ids.includes(k.id) || k.kind==='tra' && !start.includes(':')) && !d.loaded.has(k.f)));
+    if (request!==exampleRevision) return;
+    const get = k => k.includes(':') ? network(d).st.get(k) : d.get('tra-station')?.find(x=>x.id===k);
+    const a = get(start), b = get(end);
+    if (!a || !b) { notice = '部分車站尚未載入，請再試一次。'; draw(); return }
+    if (picker.active) return;
+    choose(s,'from',samplePoint(a,start)); choose(s,'to',samplePoint(b,end));
+    changed();
+  } finally { button.disabled = false }
+}
+function timeDialog() {
+  const now = Date.now();
+  $('departure').min = localTime(now);
+  $('departure').value = localTime(s.departure || (now+900000));
+  $('dateError').textContent = '';
+  $('timeDialog').showModal();
+}
+function setTime(value) {
+  s.departure = value; s.show = 'all';
+  $('timeDialog').close(); changed();
+}
+$('timeForm').onsubmit = event => {
+  event.preventDefault();
+  const ms = atTaipei($('departure').value);
+  if (!ms || ms < Date.now()-60000) { $('dateError').textContent = '請選擇現在或之後的時間。'; return }
+  setTime(ms > Date.now() ? ms : null);
 };
-$('places').onclick = e => { const b = e.target.closest('button'); if (!b) return; b.dataset.edit ? edit(b.dataset.edit) : choose(b.dataset.p) };
-$('sq').oninput = e => { const v = bare(e.target.value.trim()), s = v && stations().find(x => [v, v.replace(/站$/, ''), v.replace(/(火車|車)站$/, '')].includes(bare(x.name))); if (s) move({ lat: s.lat, lng: s.lng }, 17) };
-$('here').onclick = async () => { $('where').textContent = '正在找你的位置'; try { move(await where(), 18) } catch { $('where').textContent = '抓不到現在的位置，可以拖動地圖或輸入車站名。' } };
-$('save').onclick = store;
-$('kill').onclick = () => { const id = editing; delete S.spots[id]; if (S.to === id) S.to = S.from === 'work' ? 'home' : 'work'; if (S.from === id) S.from = other(S.to); $('dm').close(); if ($('dp').open) rowsFor(); redo() };
-$('oloc').onchange = e => { e.target.checked ? locOn() : locOff(); redo() };
-$('ds').addEventListener('click', e => { const b = e.target.closest('[data-n]'); if (!b) return; const n = b.dataset.n; S[n] = Math.min(n === 'max' ? 30 : 10, Math.max(n === 'max' ? 3 : 0, S[n] + +b.dataset.d)); redo() });
-$('reset').onclick = async () => { if (!confirm('家、公司和所有設定都會清掉，確定嗎？')) return; S = fresh(); me = null; tell = ''; F.ready = false; F.reset(); try { localStorage.removeItem(ROUTES) } catch {} await wipe(); await load(D); F.ready = true; $('ds').close(); redo(); scrollTo(0, 0) };
-for (const d of [$('dp'), $('ds'), $('dm'), $('dk')]) d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-x]')) d.close() });
+$('now').onclick = () => setTime(null);
+$('when').onclick = timeDialog;
+$('again').onclick = () => {
+  choose(s,'from',null); choose(s,'to',null);
+  s.departure = null;
+  changed();
+  $('from').focus({preventScroll:true});
+};
+$('set').onclick = showSettings;
+$('from').onclick = () => begin('from');
+$('dest').onclick = () => begin('to');
+$('swap').onclick = () => { reverse(s); changed() };
+$('ds').onclick = e => {
+  const button = e.target.closest('button');
+  if (!button) return;
+  const {n,d:delta,place} = button.dataset;
+  if (n) {
+    s[n] = Math.max(n === 'max' ? 3 : 0,Math.min(n === 'max' ? 30 : 10,s[n]+Number(delta)));
+    lastSoon = {}; redraw(); showSettings();
+  }
+  if (place) { $('ds').close(); begin(null,null,place,true) }
+};
+$('reset').onclick = async () => {
+  if (!confirm('要清除這台裝置的常用地點、行程、通行碼與設定嗎？')) return;
+  s = restore({}); feed.ready = false; feed.reset();
+  try { localStorage.removeItem(KEY); localStorage.removeItem(ROUTES); setPass('') } catch {}
+  feed.stop = access = 'pass';
+  $('ds').close();
+  await wipe();
+  warm = load(d); await warm; feed.ready = true;
+  changed();
+};
+for (const dialog of document.querySelectorAll('dialog')) {
+  dialog.addEventListener('click',e=>{ if (e.target === dialog || e.target.closest('[data-x]')) dialog.close() });
+}
+function askPass() {
+  authRevision++;
+  $('ds').close();
+  $('ki').value = '';
+  $('kerr').textContent = '這台裝置會記住通行碼。指定時間只查班表，請選「現在出發」查看即時資料。';
+  $('dk').showModal();
+}
+$('introLive').onclick = $('access').onclick = $('authSettings').onclick = askPass;
+$('kf').onsubmit = async e => {
+  e.preventDefault();
+  const pass = $('ki').value.trim();
+  if (!pass) return;
+  const submit = $('kf').querySelector('.pri');
+  const request=++authRevision;
+  const current=()=>$('dk').open && request===authRevision && $('ki').value.trim()===pass;
+  submit.disabled = true; $('ki').readOnly=true; $('kerr').textContent = '確認中…';
+  try {
+    const error = await verifyPass(pass, current);
+    if (!current()) return;
+    if (error) { $('kerr').textContent = error; return }
+    $('dk').close(); feed.unlock(); access = ''; notice = s.departure ? '通行碼已確認。回到現在可查即時資料。' : '通行碼已確認。即時資料依各班次提供。';
+    redraw();
+  } finally { submit.disabled = false; $('ki').readOnly=false }
+};
+$('dk').addEventListener('close',()=>{ authRevision++; $('ki').value = '' });
+$('mode').onchange = e => { notice = ''; s.show = e.target.value; selected = ''; scrollTop = 0; redraw() };
+$('sort').onchange = e => { s.order = e.target.value; scrollTop = 0; redraw() };
+$('only').onclick = () => filterStop(only);
+$('find').onclick = () => {
+  if (feed.stop === 'pass') return askPass();
+  if (s.from && s.to && !s.departure) feed.find(s.from,s.to);
+};
+document.addEventListener('keydown',e=>{
+  if (e.key !== 'Escape' || e.isComposing || picker.active || document.querySelector('dialog[open]')) return;
+  if (level() !== 1) sheet(1);
+  else if (selected) openTrip(selected);
+  else if (only) filterStop(only);
+});
+$('results').onclick = async e => {
+  const button = e.target.closest('button');
+  if (!button) return;
+  const data = button.dataset, key = button.closest('[data-key]')?.dataset.key;
+  const row = visible.find(o=>o.key===key);
+  if (data.open != null && row) return openTrip(key);
+  if (data.map != null && row) { sheet(0); map.fit(); return }
+  if (data.pin != null && row) {
+    const removing = s.pin.includes(row.pinKey);
+    s.pin = removing ? s.pin.filter(k => k !== row.pinKey) : [...s.pin.filter(k=>k!==row.kind+row.nm),row.pinKey];
+    if (removing && s.show === 'pin' && !visible.some(o=>s.pin.includes(o.pinKey))) {
+      s.show = 'all'; scrollTop = 0;
+      notice = '已取消這個範圍最後一筆常搭，改為顯示全部交通方式。';
+    } else notice = '';
+    redraw(); return;
+  }
+  if (data.walk != null && row?.wk) {
+    s.walk[row.wk] = Math.min(30,Math.max(1,row.w + Number(data.walk)));
+    lastSoon = {}; redraw(); return;
+  }
+  if (data.priority) {
+    const was = s.priority[data.city] === data.priority;
+    s.priority[data.city] = was ? '' : data.priority; draw(); return;
+  }
+  if (data.auth != null) return askPass();
+  if (data.all != null) { s.show = 'all'; only = ''; changed(); return }
+  if (data.settings != null) return showSettings();
+  if (data.time != null) return timeDialog();
+  if (data.dest != null) return begin('to');
+  if (data.now != null) return setTime(null);
+  if (data.next != null && tomorrow) return setTime(tomorrow.time);
+  if (data.retry != null) {
+    button.disabled = true;
+    for (const k of failedPacks(d,[s.from,s.to],!!s.departure)) d.failed.delete(k.f);
+    notice = '';
+    await retryBase();
+    button.disabled = false; redraw(); return;
+  }
+  if (data.try != null) return example(+data.try);
+  if (data.short) {
+    const field = s.from ? 'to' : 'from';
+    if (!s.spots[data.short]) return begin(field,null,data.short);
+    choose(s,field,s.spots[data.short]); changed();
+  }
+};
 
-/* ---- 開始 ---- */
-try { const s = JSON.parse(localStorage.getItem(KEY)); if (s?.spots) S = { ...fresh(), ...s, om: true, ob: true, ot: true, open: '', show: SHOW[s.show] ? s.show : 'all', spots: { home: null, work: null, ...s.spots } } } catch {}
-try { const s = JSON.parse(localStorage.getItem(ROUTES)); if (Array.isArray(s)) D.saved = s } catch {}
-if (S.from === 'tmp' && !S.tmp) S.from = 'home'; if (S.to === 'tmp' && !S.tmp || S.to === 'loc') S.to = 'work';
+// 拖移和鍵盤都能調整清單，直接按按鈕也能回到地圖。
+let startY;
+const grip = $('grip');
+grip.onpointerdown = e => { startY = e.clientY; grip.setPointerCapture(e.pointerId) };
+grip.onpointerup = e => {
+  const dy = e.clientY - startY;
+  sheet(Math.abs(dy) > 22 ? level() + (dy < 0 ? 1 : -1) : (level()+1)%3);
+};
+grip.onkeydown = e => {
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); sheet(level() + (e.key === 'ArrowUp' ? 1 : -1)) }
+  if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); sheet(e.key==='Home' ? 0 : 2) }
+};
+$('expandMap').onclick = () => { sheet(0); map.fit(); $('mapReturn').focus({preventScroll:true}) };
+$('mapb').onclick = () => sheet(level() === 2 ? 1 : 2);
+map = travelMap(d,{
+  pick:p=>picker.active ? picker.mapPoint(p) : begin(s.from ? 'to' : 'from',p),
+  open:key=>openTrip(key,true), filter:filterStop, change:begin, previewStop:i=>picker.previewStop(i)
+});
+picker = placePicker({d,state:()=>s,refresh:routeMap,changed,showSettings,retryBase,warm:()=>warm,
+  leave:()=>{ sheet(beforePick); draw(); feed.pump() }});
+warm = load(d);
 draw();
-await load(D);
-F.ready = true;
-if (S.loc && S.from === 'loc') locate();
-redo();
-const renew = () => refreshStops(D).then(draw); // 站牌太舊就在背景更新
+await warm;
+feed.ready = true;
+redraw();
+const renew = () => refreshStops(d).then(draw);
 renew();
-let beat = 0;
-setInterval(() => { if (document.hidden) return; if (++beat % 60 === 0 && S.loc && S.from === 'loc') locate(); if (beat % 5 === 0) redo(); if (beat % 3600 === 0) renew() }, 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (S.loc && S.from === 'loc') locate(); redo() } });
+setInterval(()=>{ if (!document.hidden && !picker.active) { draw(); feed.pump() } },5000);
+setInterval(()=>{ if (!document.hidden) renew() },3600000);
+document.addEventListener('visibilitychange',()=>{ if (!document.hidden) { draw(); feed.pump() } });
