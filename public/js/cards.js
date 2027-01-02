@@ -131,14 +131,23 @@ export function card(o,c,open,s,d,others=[],expanded=false) {
   const noDelay = !c.scheduled && o.legs[0]?.k==='rail' && o.legs[0].src==='時刻表';
   const issue = info ? '<span class="warn">' + esc((o.legs.length > 1 ? info.nm+' · ' : '') + report(info)) + '</span>'
     : noDelay ? '<span class="muted">尚無本班誤點資訊，依班表估算</span>' : '';
-  const live = next ? badge(next,o.legs[0]) : o.legs[0]?.src ? badge(o.legs[0]) : '待確認';
   let eta = '';
   if (!walk) {
-    const first = next ? (next.src !== '即時' && next.t <= c.now ? when(next.t,c) : countdown(next.t,c)) : o.every ? '約每 ' + o.every + ' 分' : when(o.board,c);
-    eta = '<span class="boarding">' + esc(boarding(o)) + ' · 約走 ' + o.w + ' 分</span>' +
-      '<span class="timing"><span class="stamp">' + esc(live) + '</span> ' +
-      (next && !next.catchable ? '<span class="warn">' + first + ' 可能趕不上</span> ' + (o.board != null ? '<b>可搭 ' + (o.legs[0].src && o.legs[0].src !== next.src ? esc(o.legs[0].src)+' ' : '') + when(o.board,c) + '</b>' : '後班未知')
-      : o.incomplete ? '轉乘待確認' : '<b>' + first + '</b>') + '</span>';
+    const lead = o.legs[0], missed = next && !next.catchable;
+    eta = '<span class="boarding">' + esc(boarding(o)) + ' · 約走 ' + o.w + ' 分</span>';
+    if (lead.k==='rail' && lead.note && o.board!=null) {
+      // 來不及的班次只標時間；動態時間戳、倒數和誤點都屬於實際採用的車次。
+      if (missed) eta += '<span class="warn">'+when(next.t,c)+' 可能趕不上</span>';
+      const minutes = o.board-c.now;
+      const wait = o.incomplete ? '轉乘待確認' : !c.scheduled && minutes>0 && minutes<60 ? minutes+' 分後發車' : '';
+      eta += '<span class="timing"><span class="stamp">'+esc(badge(lead))+'</span>'+(wait ? '<b>'+wait+'</b>' : '')+'</span>';
+    } else {
+      const first = next ? (next.src !== '即時' && next.t <= c.now ? when(next.t,c) : countdown(next.t,c)) : o.every ? '約每 ' + o.every + ' 分' : when(o.board,c);
+      const live = next ? badge(next,lead) : lead.src ? badge(lead) : '待確認';
+      eta += '<span class="timing"><span class="stamp">' + esc(live) + '</span> ' +
+        (missed ? '<span class="warn">' + first + ' 可能趕不上</span> ' + (o.board != null ? '<b>可搭 ' + (lead.src && lead.src !== next.src ? esc(lead.src)+' ' : '') + when(o.board,c) + '</b>' : '後班未知')
+        : o.incomplete ? '轉乘待確認' : '<b>' + first + '</b>') + '</span>';
+    }
   }
   return '<li class="tripCard' + (open ? ' active' : '') + '" data-key="' + esc(o.key) + '">' +
     '<button class="cardHead" aria-expanded="' + open + '" data-open>' +

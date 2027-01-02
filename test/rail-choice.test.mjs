@@ -96,3 +96,15 @@ test('只有點選的路段改搭，不影響其他查詢或把選擇寫進設�
   assert.match(html(get()),/趕不上？看後續班次/);
   assert.equal(get().trains,undefined);
 });
+
+test('趕不上首班時只顯示一次可搭時間，倒數和更新時刻屬於真正可搭的班次',()=>{
+  const {get,delay}=setup();
+  delay('02',2);
+  const summary=card(get(),c,false,s).replace(/<[^>]+>/g,' ');
+  assert.equal(summary.match(/可搭 08:07/g)?.length,1);
+  assert.match(summary,/08:01 可能趕不上.*即時 · 08:00 更新.*7 分後發車.*區間02，誤點 2 分/);
+  delay('01',0);
+  const freshMissed=card(get(),c,false,s).replace(/<[^>]+>/g,' ');
+  assert.doesNotMatch(freshMissed,/準點|即時 · 08:00 更新/);
+  assert.match(freshMissed,/時刻表.*5 分後發車.*可搭 08:05/);
+});
