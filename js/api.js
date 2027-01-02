@@ -7,6 +7,18 @@ export const getPass = () => { try { return localStorage.getItem(PASS) || '' } c
 export const setPass = v => { try { localStorage.setItem(PASS, v) } catch {} };
 const head = () => ({ 'x-pass': encodeURIComponent(getPass()) }); // 標頭只收英數字，中文通行碼先編碼
 
+export async function verifyPass(pass,active = () => true) {
+  try {
+    const r = await fetch('api/status',{headers:{'x-pass':encodeURIComponent(pass)},cache:'no-store'});
+    const status = await r.json();
+    if (!r.ok || !status.pass || !status.key) return '網站即時服務尚未就緒。';
+    if (!status.right) return '通行碼不正確，請再確認一次。';
+    if (!active()) return '已取消驗證。';
+    setPass(pass);
+    return getPass() === pass ? '' : '瀏覽器無法儲存通行碼。';
+  } catch { return '暫時無法確認，請稍後再試。' }
+}
+
 export async function ask(q, p = {}) {
   let r;
   try { r = await fetch('api/' + q + '?' + new URLSearchParams(p), { headers: head() }) } catch { return { error: 'offline', msg: '連不上網站' } }
@@ -50,14 +62,31 @@ export async function loadPacks(D, list, now = Date.now()) {
 }
 // 開網頁時：先放內建資料，再把存過的放回來（超過三週的丟掉），手機裡比較新的站牌蓋過內建的
 // 有目錄（index.json）時，公車、捷運、臺鐵的檔案等知道起點終點再載；沒有目錄就照舊載雙北的
-export async function load(D) {
-  let index = null;
+export async function load(D, { retry = false } = {}) {
+  let index = retry ? D.index : null;
+  const read = async (file, store) => {
+    if (retry && !D.failed.has(file)) return;
+    try {
+      const j = await local(file);
+      store(j);
+      D.failed.delete(file);
+    } catch { D.failed.set(file,Date.now()) }
+  };
   await Promise.all([
-    local('rail').then(j => { for (const x of j.items) D.keep(x.q, x.p, x.v, j.at) }),
-    local('days').then(j => D.calendar(j)),
-    local('index').then(j => { if (Array.isArray(j.packs) && j.packs.length) index = j.packs }),
-  ].map(x => x.catch(() => {})));
+    read('rail', j => {
+      for (const x of j.items) {
+        if (D.meta[x.p?.sys] || x.q === 'tra-station' && D.trains) continue;
+        D.keep(x.q,x.p,x.v,j.at);
+      }
+    }),
+    read('days', j => D.calendar(j)),
+    read('index', j => {
+      if (!Array.isArray(j.packs) || !j.packs.length) throw new Error('缺少地區目錄');
+      index = j.packs;
+    }),
+  ]);
   D.index = index;
+  if (retry) return;
   if (!index) await Promise.all([
     ...CITY.map(c => local('bus-' + c).then(j => D.stops(j))),
     local('tra').then(j => D.rail(j)),

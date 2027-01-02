@@ -2,73 +2,138 @@
 <html lang="zh-Hant-TW">
 <head>
 <meta charset="utf-8">
-<title>通勤建議</title>
+<title>通勤建議 · 地圖與行程比較</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://wmts.nlsc.gov.tw; connect-src 'self' https://tcgbusfs.blob.core.windows.net; base-uri 'none'; form-action 'self'">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#d5ecf0" media="(prefers-color-scheme:light)">
-<meta name="theme-color" content="#12283a" media="(prefers-color-scheme:dark)">
+<meta name="theme-color" content="#f7fbfa" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#122332" media="(prefers-color-scheme:dark)">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Huninn&family=Noto+Sans+TC:wght@400;500;700&family=Rubik:wght@500&display=swap">
+
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="vendor/leaflet.css">
 </head>
-<body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-walk" viewBox="0 0 24 24"><circle cx="13" cy="4" r="1.6"/><path d="M12.5 8 9.5 9.5 8 13M12.5 8l1.5 3.5 3 1.5M12.5 8l-1 6 3.5 3 1 4.5M11.5 14 10 18l-2.5 3.5"/></symbol><symbol id="i-metro" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="14" rx="4"/><path d="M5 11h14M9 14.2h.01M15 14.2h.01M8.5 17 6 21M15.500 17 18 21"/></symbol><symbol id="i-bus" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="3"/><path d="M4 11h16M8 14.200h.01M16 14.200h.01M7 17v2.500M17 17v2.500"/></symbol><symbol id="i-rail" viewBox="0 0 24 24"><path d="M7 17h10a2 2 0 0 0 2-2.300L17.500 6A3.500 3.500 0 0 0 14 3h-4a3.500 3.500 0 0 0-3.500 3L5 14.700A2 2 0 0 0 7 17ZM6.200 11h11.600M12 3v8M8 21h8"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m4 11 8-7 8 7v8a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 19ZM10 20v-6h4v6"/></symbol><symbol id="i-work" viewBox="0 0 24 24"><rect x="3.500" y="8" width="17" height="12" rx="2.500"/><path d="M9 8V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3.500 13h17"/></symbol><symbol id="i-gym" viewBox="0 0 24 24"><path d="M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12"/></symbol><symbol id="i-place" viewBox="0 0 24 24"><path d="M12 21s7-6.200 7-11.500a7 7 0 0 0-14 0C5 14.800 12 21 12 21Z"/><circle cx="12" cy="9.500" r="2.500"/></symbol><symbol id="i-loc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.500"/><path d="M12 2.500V6M12 18v3.500M2.500 12H6M18 12h3.500"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/></symbol><symbol id="i-swap" viewBox="0 0 24 24"><path d="M8 4v15M8 19l-3.500-3.500M8 19l3.500-3.500M16 20V5M16 5l-3.500 3.500M16 5l3.500 3.500"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 7 3.500 4h-11L10 10ZM12 14v7"/></symbol></svg>
+<body class="planner" data-stage="empty" data-sheet="split">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-walk" viewBox="0 0 24 24"><circle cx="13" cy="4" r="1.6"/><path d="M12.5 8 9.5 9.5 8 13M12.5 8l1.5 3.5 3 1.5M12.5 8l-1 6 3.5 3 1 4.5M11.5 14 10 18l-2.5 3.5"/></symbol><symbol id="i-metro" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="14" rx="4"/><path d="M5 11h14M9 14.2h.01M15 14.2h.01M8.5 17 6 21M15.500 17 18 21"/></symbol><symbol id="i-bus" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="3"/><path d="M4 11h16M8 14.200h.01M16 14.200h.01M7 17v2.500M17 17v2.500"/></symbol><symbol id="i-rail" viewBox="0 0 24 24"><path d="M7 17h10a2 2 0 0 0 2-2.300L17.500 6A3.500 3.500 0 0 0 14 3h-4a3.500 3.500 0 0 0-3.500 3L5 14.700A2 2 0 0 0 7 17ZM6.200 11h11.600M12 3v8M8 21h8"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m4 11 8-7 8 7v8a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 19ZM10 20v-6h4v6"/></symbol><symbol id="i-work" viewBox="0 0 24 24"><rect x="3.500" y="8" width="17" height="12" rx="2.500"/><path d="M9 8V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3.500 13h17"/></symbol><symbol id="i-gym" viewBox="0 0 24 24"><path d="M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12"/></symbol><symbol id="i-place" viewBox="0 0 24 24"><path d="M12 21s7-6.200 7-11.500a7 7 0 0 0-14 0C5 14.800 12 21 12 21Z"/><circle cx="12" cy="9.500" r="2.500"/></symbol><symbol id="i-loc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.500"/><path d="M12 2.500V6M12 18v3.500M2.500 12H6M18 12h3.500"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/></symbol><symbol id="i-swap" viewBox="0 0 24 24"><path d="M8 4v15M8 19l-3.500-3.500M8 19l3.500-3.500M16 20V5M16 5l-3.500 3.500M16 5l3.500 3.500"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 7 3.500 4h-11L10 10ZM12 14v7"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></symbol><symbol id="i-map" viewBox="0 0 24 24"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2ZM9 3v16m6-14v16"/></symbol><symbol id="i-list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.4M3 12h.4M3 19h.4"/></symbol><symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 3 6 6.5.9-4.8 4.7 1.1 6.4-5.8-3-5.8 3 1.1-6.4-4.8-4.7L9 9Z"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol><symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="17" r="2.5"/><circle cx="18" cy="7" r="2.5"/><path d="M8.5 17H16a2.5 2.5 0 0 0 0-5H8a2.5 2.5 0 0 1 0-5h7.5"/></symbol></svg>
 <header id="hd">
-  <div class="w">
-    <div class="trip"><div><button id="from"></button><button id="dest"></button></div><button id="swap" aria-label="起點終點對調"><svg class="i"><use href="#i-swap"/></svg></button></div>
-    <div class="row"><div id="to" role="group" aria-label="常去的地方"></div><button id="set" aria-label="設定"><svg class="i"><use href="#i-gear"/></svg></button></div>
-    <div id="show" role="group" aria-label="篩選走法" hidden></div>
+  <div id="routesHead">
+    <div class="brandbar">
+      <div class="brand" id="brandName"><svg class="i"><use href="#i-route"/></svg>通勤地圖</div>
+      <button id="again" class="brand" hidden><svg class="i"><use href="#i-back"/></svg>換一趟</button>
+      <button id="when" class="light"><svg class="i"><use href="#i-clock"/></svg><span id="dateText">現在出發</span></button>
+      <button id="set" class="iconbtn" aria-label="設定"><svg class="i"><use href="#i-gear"/></svg></button>
+    </div>
+    <div class="endpoints">
+      <div><button id="from" aria-label="選擇起點">搜尋起點</button><button id="dest" aria-label="選擇終點">搜尋終點</button></div>
+      <button id="swap" class="iconbtn" aria-label="起點終點對調" disabled><svg class="i"><use href="#i-swap"/></svg></button>
+    </div>
+  </div>
+  <div id="pickHead" hidden>
+    <div class="pickTitle"><button class="iconbtn" id="cancel" aria-label="取消選點"><svg class="i"><use href="#i-back"/></svg></button><h1 id="pickTitle">選擇起點</h1><button id="here" class="light"><svg class="i"><use href="#i-loc"/></svg>目前位置</button></div>
+    <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="sq" type="search" placeholder="搜尋捷運站、火車站或附近站牌" aria-label="搜尋車站或站牌" autocomplete="off" maxlength="64" enterkeyhint="search"></label>
   </div>
 </header>
-<section id="pane" aria-label="走法地圖" hidden><div id="live"></div><button id="whole"></button><p id="mapsay" role="status"></p></section>
-<main><div class="w">
-  <p id="tell" role="status" hidden></p>
-  <section id="ask"><span class="ic"><svg class="i"><use href="#i-loc"/></svg></span><p>用你的目前位置找路線？</p><p class="sub">不允許也能用，會先從「家」出發。</p><div class="btns"><button class="pri" id="yes">允許</button><button class="sec" id="no">先不要</button></div></section>
-  <div class="top"><h1 id="big" aria-live="polite"></h1><button id="mapb" hidden></button></div>
-  <p id="why" hidden></p>
-  <ul id="list"></ul>
-  <p id="key" class="sub" hidden><i class="dot"></i>即時<i class="dot est"></i>推算<i class="dot tt"></i>時刻表</p>
-  <button id="more" hidden></button>
-  <ul id="nones" hidden></ul>
-  <button id="find" hidden></button>
-  <p id="findsay" class="sub" hidden></p>
-  <p id="msg"></p>
-  <footer>資料來源：交通部運輸資料流通服務平臺、臺鐵公開時刻表、臺北市和新北市公車公開資料。你的地點和設定只存在這個瀏覽器。<a href="check.html">檢查資料</a></footer>
-</div></main>
-
-<dialog id="dp" aria-labelledby="dpt"><div>
-  <div class="dh"><h2 id="dpt"></h2><button data-x>關閉</button></div>
-  <div id="places" class="rows box"></div>
+<section id="pane" aria-label="行程地圖">
+  <div id="live" aria-label="地圖，點一下可選擇地點"></div>
+  <div id="mapCtrl">
+    <button class="mapPill" id="whole" hidden></button>
+    <button class="mapPill" id="stopsBtn" hidden>選上車站</button>
+    <button class="mapPill" id="expandMap" aria-label="展開地圖" title="展開地圖"><svg class="i" aria-hidden="true"><use href="#i-map"/></svg>展開</button>
+    <button class="mapPill" id="pinCenter" hidden>選地圖中心</button>
+  </div>
+  <span id="sketch" hidden>路線示意 · 虛線為步行估算</span>
+  <div id="mapError" hidden><span id="mapsay" role="status"></span><button id="mapRetry">重新載入</button></div>
+</section>
+<main id="sheet">
+  <div id="grip" role="slider" aria-label="調整清單高度" tabindex="0" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="2" aria-valuenow="1"></div>
+  <div id="toolbar" hidden>
+    <div class="bar">
+      <button id="compare" disabled><strong id="count" aria-live="polite"></strong></button>
+      <label><select id="mode" aria-label="交通方式"></select></label>
+      <label><select id="sort" aria-label="排序方式"></select></label>
+      <button id="mapb" class="iconbtn" aria-label="展開清單"><svg class="i"><use href="#i-list"/></svg></button>
+    </div>
+    <button id="only" hidden></button>
+    <button id="mapReturn" class="light" hidden>返回行程清單</button>
+  </div>
+  <div id="picker" hidden>
+    <div id="options" class="scroll">
+      <div id="area">
+        <label for="stopCity">搜尋公車站牌</label><select id="stopCity"><option value="">選擇縣市</option></select>
+      </div>
+      <p id="matchText" role="status"></p>
+      <div id="places" class="places"></div>
+    </div>
+    <div id="pickActions">
+      <div id="pickName" hidden><input type="text" id="nm" aria-label="地點名稱" autocomplete="off" maxlength="24" placeholder="常用地點名稱（選填）"><button id="kill" class="danger" hidden>刪除</button></div>
+      <div class="confirm"><div><strong id="pointName">尚未選擇地點</strong><span id="where" role="status">選搜尋結果或點地圖</span></div><button class="pri" id="save" disabled>用這裡</button></div>
+    </div>
+  </div>
+  <div id="results" class="scroll">
+    <div id="notices" aria-live="polite"></div>
+    <section id="intro" hidden>
+      <h1 id="introTitle">這趟從哪裡出發？</h1>
+      <p id="introHelp">搜尋車站，或直接點地圖。也可以不開定位。</p>
+      <button id="introLive" class="sec full" hidden>開啟即時到站與誤點</button>
+    <div id="shortcuts" class="shortcuts"></div>
+      <h2 class="subhead">試試這些行程</h2>
+      <div id="examples"></div>
+    </section>
+    <section id="empty" hidden><h2 id="big"></h2><p id="why"></p><div id="emptyActions" class="actions"></div></section>
+    <ul id="list" aria-label="行程比較"></ul>
+    <section id="unavailable"></section>
+    <p id="far" class="muted" hidden></p>
+    <div id="extras" hidden><button id="find" class="sec">找更多走法</button><p id="findsay"></p></div>
+    <footer>
+      <button id="access" class="textlink">開啟即時資料</button>
+      <a href="check.html">檢查資料</a>
+      <p id="sourceNote">交通部 TDX、臺鐵公開時刻表及雙北公車公開資料。步行為距離估算，地圖不提供逐路口導航。</p>
+    </footer>
+  </div>
+</main>
+<dialog id="stopMenu" aria-labelledby="stopTitle"><div>
+  <div class="dh"><h2 id="stopTitle">選擇上車站</h2><button data-x>關閉</button></div>
+  <div class="places" id="stopChoices"></div>
 </div></dialog>
-
-<dialog id="dm" aria-labelledby="dmt"><div>
-  <div class="dh"><h2 id="dmt"></h2><button data-x>取消</button></div>
-  <div id="nmbox"><input type="text" id="nm" maxlength="10" placeholder="取個名字就會存起來，例如：爸媽家" aria-label="地點名稱"></div>
-  <div class="mapbox"><div id="map" aria-label="地圖，拖動來選位置"></div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.200 7-11.500a7 7 0 0 0-14 0C5 14.800 12 21 12 21Z"/><circle cx="12" cy="9.500" r="2.500"/></svg></div>
-  <p id="where" class="sub" role="status"></p>
-  <input type="text" id="sq" list="sts" placeholder="輸入捷運站或火車站名，地圖會跳過去" aria-label="跳到車站"><datalist id="sts"></datalist>
-  <div class="btns"><button class="sec" id="here">用現在的位置</button><button class="pri" id="save">用這裡</button></div>
-  <button id="kill">刪除這個地點</button>
+<dialog id="compareDialog" aria-labelledby="compareTitle"><div>
+  <div class="dh"><h2 id="compareTitle">比較行程</h2><button data-x>關閉</button></div>
+  <div id="compareScroll" tabindex="0" role="region" aria-label="比較明細">
+  <p class="muted" id="compareIntro"></p>
+  <label class="pair">A <select id="pairA" aria-label="行程 A"></select></label>
+  <label class="pair">B <select id="pairB" aria-label="行程 B"></select></label>
+  <div id="compareBody" aria-live="polite"></div>
+  <p class="muted">候車含到站緩衝和轉乘時的等車時間。末段步行已算入步行合計。</p>
+  </div>
+  <div class="actions"><button class="sec" id="viewA">查看 A 路線</button><button class="sec" id="viewB">查看 B 路線</button></div>
 </div></dialog>
-
-<dialog id="dk" aria-labelledby="dkt"><div>
-  <div class="dh"><h2 id="dkt">輸入通行碼</h2><button data-x>先不要</button></div>
-  <form id="kf"><input type="password" id="ki" autocomplete="current-password" aria-label="通行碼"><p id="kerr" class="sub" role="status">就是你在 Cloudflare 設定的 SITE_PASS。</p><div class="btns"><button class="pri">進入</button></div></form>
-</div></dialog>
-
+<dialog id="timeDialog" aria-labelledby="timeTitle"><form id="timeForm">
+  <div class="dh"><h2 id="timeTitle">出發時間</h2><button type="button" data-x>取消</button></div>
+  <label for="departure">台灣時間</label>
+  <input id="departure" type="datetime-local" required>
+  <p id="dateHint" class="muted">指定時間採用班表與班距估算。部分公車只有即時資料。</p>
+  <p id="dateError" role="alert"></p>
+  <div class="actions"><button type="button" class="sec" id="now">現在出發</button><button class="pri">查這個時間</button></div>
+</form></dialog>
+<dialog id="dk" aria-labelledby="dkt"><form id="kf">
+  <div class="dh"><h2 id="dkt">開啟即時資料</h2><button type="button" data-x>先不要</button></div>
+  <p>輸入原有的網站通行碼，查詢臺鐵誤點與雙北以外的公車到站。捷運依可用資料顯示，北捷看板無法確認下一班時改用班表。</p>
+  <label for="ki">通行碼</label><input type="password" id="ki" autocomplete="current-password" enterkeyhint="go" required>
+  <p id="kerr" class="muted" role="status"></p>
+  <button class="pri full">確認通行碼</button>
+</form></dialog>
 <dialog id="ds" aria-labelledby="dst"><div>
-  <div class="dh"><h2 id="dst">設定</h2><button data-x>完成</button></div>
-  <div class="box"><label class="chk"><span>允許用目前位置找路線</span><input type="checkbox" id="oloc"></label></div>
-  <h4>你的習慣</h4>
-  <div class="box"><div class="set"><span>走到站最多</span><span class="num"><button data-n="max" data-d="-1" aria-label="減少">−</button><output id="vmax" class="n"></output><button data-n="max" data-d="1" aria-label="增加">+</button></span></div>
-  <div class="set"><span>提早到站</span><span class="num"><button data-n="buf" data-d="-1" aria-label="減少">−</button><output id="vbuf" class="n"></output><button data-n="buf" data-d="1" aria-label="增加">+</button></span></div></div>
-  <h4>資料</h4>
-  <div class="box"><a class="link" href="check.html">檢查哪些資料能用</a></div>
-  <button id="reset">全部清除，回到一開始</button>
+  <div class="dh"><h2 id="dst">通勤設定</h2><button data-x>完成</button></div>
+  <div class="adjust"><span>步行到站上限</span><div><button data-n="max" data-d="-1" aria-label="縮短步行上限">−</button><output id="vmax"></output><button data-n="max" data-d="1" aria-label="增加步行上限">+</button></div></div>
+  <div class="adjust"><span>提早到站緩衝</span><div><button data-n="buf" data-d="-1" aria-label="縮短緩衝">−</button><output id="vbuf"></output><button data-n="buf" data-d="1" aria-label="增加緩衝">+</button></div></div>
+  <p id="legacyPins" class="muted" hidden></p>
+  <h3>常用地點</h3><div id="savedPlaces" class="places"></div>
+  <h3>資料與隱私</h3>
+  <p class="muted">地點與偏好儲存在這台裝置。定位僅在你點選時使用。手動找更多走法會把這組起終點交給 TDX 查詢。</p>
+  <button id="authSettings" class="sec full"></button>
+  <a class="textlink" href="check.html">檢查各項交通資料</a>
+  <button id="reset" class="danger full">清除這台裝置上的通勤資料</button>
 </div></dialog>
 <script type="module" src="js/app.js"></script>
 </body>
