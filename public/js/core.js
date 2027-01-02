@@ -590,7 +590,8 @@ function railTimes(D, l, c) {
     const date = live?.trainDates?.get(String(t.no));
     const fresh = value != null && (!date || date===c.date) && timely(at, c.ms) && timely(live.at, c.ms);
     const delay = fresh ? value : 0;
-    return { t: t.dep + delay, d: t.arr - t.dep, src: fresh ? '即時' : '時刻表',
+    return { trainId: JSON.stringify([c.date,String(t.no),t.dep]), scheduledAt:t.dep,
+      t: t.dep + delay, d: t.arr - t.dep, src: fresh ? '即時' : '時刻表',
       receivedOnly: fresh && live.receivedOnly?.has(String(t.no)), updated: fresh ? at : undefined, issue: live?.bad > c.ms ? 'failed' : !fresh && value != null ? 'stale' : live?.v && value == null ? 'missing' : '',
       delay: fresh ? delay : undefined, note: t.type + t.no + (delay ? '，誤點 ' + delay + ' 分' : fresh ? '，準點' : '') };
   }).filter(t => t.t >= c.now).sort((a, b) => a.t - b.t);
@@ -646,7 +647,7 @@ export function time(D, o, S, from, c, at, departures = leg=>deps(D,leg,c)) {
     const go = q.t;
     if (!i) p = q;
     legs.push({ ...l, d: q.d ?? l.d, at: go, tr: i ? go - t : 0, note: q.note, src: q.src,
-      delay:q.delay, receivedOnly:q.receivedOnly, updated: q.updated, toward: q.toward, issue: q.issue });
+      trainId:q.trainId, scheduledAt:q.scheduledAt, delay:q.delay, receivedOnly:q.receivedOnly, updated: q.updated, toward: q.toward, issue: q.issue });
     precise = moment(q) + (q.d ?? l.d);
     t = go + (q.d ?? l.d);
   }
@@ -663,7 +664,7 @@ function mixed(D, S, A, B, c, give, first = Infinity) {
 
 const catOf = legs => legs.length > 1 && legs.some(l => l.k === 'bus') ? 'mix' : legs.some(l => l.k === 'rail') ? 'rail' : legs[0].k;
 // 完整清單預設按抵達時間排序，仍可檢視即將到站但可能趕不上的班次。
-export function plan(D, S, A, B, from, c) {
+export function plan(D, S, A, B, from, c, { trains, inspect, limit=4 }={}) {
   const all = [...metroWays(D, A, B, S.max), ...busWays(D, A, B, S.max, c), ...railWays(D, A, B, S.max), ...foundWays(D, A, B)];
   const seen = new Set(), rows = [], order = (a, b) => (a.arr ?? Infinity) - (b.arr ?? Infinity) || b.sure - a.sure;
   const once = o => { const k = o.legs.length === 1 && o.legs[0].k === 'bus' ? 'bus' + busName(o.legs[0].r) : o.legs.map(l => (l.city || l.sys || l.k) + '|' + l.nm + bare(l.x) + bare(l.y)).join(); return !seen.has(k) && seen.add(k) };
@@ -675,9 +676,31 @@ export function plan(D, S, A, B, from, c) {
     return cache.get(k);
   };
   const give = o => {
-    const l = o.legs[0], { times, every } = upcoming(departures(l),c);
-    const r = time(D, o, S, from, c, undefined,departures);
+    const l = o.legs[0], table = departures(l);
+    let r = time(D, o, S, from, c, undefined,departures);
     const ready = (c.min ?? c.now) + r.w + S.buf;
+    const pick = trains?.get(r.key);
+    let shown = table;
+    if (l.k==='rail' && (pick || inspect===r.key)) {
+      // 以營運日、車次、原訂時間識別，不隨誤點後的排序改變。只固定首段，逐段重算接駁。
+      const available = table.times.filter(x=>reachable(x,ready));
+      const take = train => time(D,o,S,from,c,undefined,leg=>leg===l ? {times:[train],issue:table.issue} : departures(leg));
+      const index = available.findIndex(x=>x.trainId===pick);
+      if (index>=0) {
+        r = take(available[index]);
+        r.picked = pick;
+        shown = {times:available.slice(index)};
+      } else if (pick) r.expired = true;
+      if (inspect===r.key) {
+        const n = Math.max(limit,index+2);
+        r.trains = available.slice(0,n).map(x=>{
+          const trip = x.trainId===r.legs[0].trainId ? r : take(x);
+          return {...x, arr:trip.arr, current:x.trainId===r.legs[0].trainId};
+        });
+        r.moreTrains = available.length - r.trains.length;
+      }
+    }
+    const { times, every } = upcoming(shown,c);
     const options = times.map(x => {
       const catchable = reachable(x,ready);
       return { ...x, catchable, arr: catchable && o.legs.length === 1 ? Math.round(x.t + (x.d ?? l.d) + o.e) : null };
@@ -692,7 +715,7 @@ export function plan(D, S, A, B, from, c) {
   if (foot <= Math.max(20, S.max)) rows.push({ key: 'walk', kind: '走路', kinds: [], nm: '走路', legs: [], w: foot, e: 0, arr: c.now + foot, leave: c.now, times: [], soon: 1e9, cat: 'walk', sure: 4, pm: 0, pinned: S.pin.includes('走路走路') });
   const on = { 捷運: S.om, 公車: S.ob, 臺鐵: S.ot }, use = rows.filter(o => o.kinds.every(k => on[k]));
   const far = use.filter(o => o.legs.length && o.w > S.max), rest = use.filter(o => !far.includes(o));
-  const show = o => o.arr != null || o.state === 'missed' || o.incomplete;
+  const show = o => o.arr != null || o.state === 'missed' || o.incomplete || o.trains;
   const ok = rest.filter(show).sort(order), none = rest.filter(o => !show(o)), off = rows.length - use.length;
   if (S.om && S.ob) { const more = mixed(D, S, A, B, c, give, ok[0]?.arr).filter(once); rows.push(...more); ok.push(...more); ok.sort(order) }
   return { all: rows, ok, far, none, off };

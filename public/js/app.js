@@ -19,6 +19,9 @@ const memory = new Map(), d = new Data();
 let s = restore(read(KEY,{})), selected = '', only = '', notice = '', visible = [], tomorrow = null;
 let access = getPass() ? '' : 'pass', picker, map, warm, beforePick = '', lastSoon = {};
 let scrollTop = null, pairKeys = [], exampleRevision=0, authRevision=0, coverageNotes=[];
+// 改搭只影響本次查詢，不變更出發時間或啟動新的即時請求。
+const trains = new Map();
+let inspect = '', limit = 4, allOthers = false, returnLevel = 1, returnTop = 0;
 const routes = read(ROUTES,[]);
 if (Array.isArray(routes)) d.saved = routes;
 if (s.departure && s.departure <= Date.now()) s.departure = null;
@@ -98,28 +101,81 @@ function notices(c) {
   }
   set('notices',notes.map(x=>'<p>' + x + '</p>').join(''));
 }
-function showRows(rows,c) {
+// 觸控期間暫緩重排，避免資料在按下與放開之間換掉按鈕。
+let pressed = null, pending = false, clicked = null;
+$('list').addEventListener('pointerdown',e=>{
+  if (e.isPrimary && e.target.closest('button')) pressed = e.pointerId;
+});
+function released(e) {
+  if (pressed==null || e.pointerId!==pressed && e.type!=='visibilitychange') return;
+  pressed = null;
+  if (pending) setTimeout(()=>{ if (pending) draw() },0);
+}
+for (const type of ['pointerup','pointercancel','visibilitychange']) document.addEventListener(type,released,true);
+// 點開卡片、換班或背景換序時，保持正在看的按鈕相對於清單的位置。
+function rememberPosition() {
+  const box = $('results'), rect = box.getBoundingClientRect?.();
+  if (!rect?.height || scrollTop!=null) return;
+  // Safari 點按按鈕不一定取得鍵盤焦點。
+  const focused = clicked?.isConnected ? clicked : document.activeElement;
+  const inside = x => {
+    const r = x.getBoundingClientRect();
+    return r.bottom>rect.top && r.top<rect.bottom;
+  };
+  const focus = focused?.closest('[data-key]') && inside(focused) ? focused : null;
+  const target = focus || (box.scrollTop && [...$('list').children].find(inside));
+  if (!target) return;
+  const row = target.closest('[data-key]'), key = row.dataset.key;
+  const attr = focus && Object.keys(focus.dataset)[0];
+  const top = item=>item.getBoundingClientRect().top;
+  const y = top(target), rowY = top(row);
+  return () => {
+    const next = findRow(key);
+    if (!next) return;
+    const control = attr && [...next.querySelectorAll('button')].find(el=>el.dataset[attr]===focus.dataset[attr]);
+    // 「再看」會移到新班次下方，讓追加的班次出現在原按鈕的位置。
+    const adding = attr==='more' || attr==='others' && focus.getAttribute('aria-expanded')==='false';
+    const ref = adding || !control ? next : control;
+    box.scrollTop += top(ref) - (ref===next ? rowY : y);
+    if (focus && (control || !focus.isConnected) && document.activeElement!==control)
+      (control || next.querySelector('[data-open]'))?.focus({preventScroll:true});
+  };
+}
+const rowHTML = new WeakMap();
+function renderRows(rows) {
+  const list = $('list');
+  if (!list.insertBefore) return set('list',rows.map(r=>r.html).join(''));
+  const prior = new Map([...list.children].map(el=>[el.dataset.key,el]));
+  const template = document.createElement('template');
+  for (const [i,{key,html}] of rows.entries()) {
+    let node = prior.get(key);
+    prior.delete(key);
+    if (!node || rowHTML.get(node)!==html) {
+      template.innerHTML = html;
+      const fresh = template.content.firstElementChild;
+      node?.replaceWith(fresh);
+      node = fresh;
+      rowHTML.set(node,html);
+    }
+    if (list.children[i]!==node) list.insertBefore(node,list.children[i] || null);
+  }
+  for (const el of prior.values()) el.remove();
+}
+function showRows(rows,c,others) {
   const active = rows.find(o => o.key === selected);
   if (!active) selected = '';
+  if (inspect!==selected) inspect = '';
   $('mapReturn').textContent = active ? '回到 ' + (active.arr == null ? '' : (active.arr-c.now)+' 分 · ') + active.nm + ' 詳情' : '返回行程清單';
   if ($('compareDialog').open) showCompare(c);
-  const oldFocus = document.activeElement;
-  const focused = oldFocus?.closest('[data-key]')?.dataset.key;
-  const field = oldFocus?.dataset;
-  const list = rows.map(o=>card(o,c,o.key===selected,s,d)).join('');
-  if (memory.get('list') !== list) {
-    set('list',list);
-    if (focused) {
-      const node = findRow(focused);
-      const where = field.walk != null ? '[data-walk="' + field.walk + '"]' : field.pin != null ? '[data-pin]' : field.map != null ? '[data-map]' : '[data-open]';
-      node?.querySelector(where)?.focus({preventScroll:true});
-    }
-  }
+  renderRows(rows.map(o=>({key:o.key,html:card(o,c,o.key===selected,s,d,others,allOthers)})));
 }
 const findRow = key => [...$('list').children].find(node=>node.dataset.key===key);
 function showCompare(c) {
-  if (pairKeys.some(k=>!visible.some(o=>o.key===k))) {
-    $('compareDialog').close(); notice = '班次已更新，請重新選擇要比較的行程。'; notices(c); return;
+  const lost = pairKeys.some(k=>!visible.some(o=>o.key===k));
+  for (const id of ['viewA','viewB','pairA','pairB']) $(id).disabled = lost;
+  if (lost) {
+    set('compareBody','<p class="warn">班次已更新，原行程暫時無法比較。請關閉後重選。</p>');
+    return;
   }
   const pair = comparison(visible,pairKeys);
   if (pair.length < 2) return;
@@ -152,10 +208,15 @@ for (const [i,side] of ['A','B'].entries()) {
     openTrip(key,true);
   };
 }
+function viewMap() {
+  returnLevel = level() || 1;
+  returnTop = $('results').scrollTop;
+  sheet(0); map.fit(); $('mapReturn').focus({preventScroll:true});
+}
 $('mapReturn').onclick = () => {
-  sheet(1);
-  const block = findRow(selected);
-  $('results').scrollTop = block ? Math.max(0,block.offsetTop-5) : 0;
+  sheet(returnLevel);
+  $('results').scrollTop = returnTop;
+  findRow(selected)?.querySelector('[data-map]')?.focus({preventScroll:true});
 };
 function limits(none,far,c) {
   const opened = new Set([...$('unavailable').querySelectorAll('details[open]')].map(el=>el.dataset.group));
@@ -174,7 +235,10 @@ function routeMap() {
     editing:picker?.active,point:picker?.point,preview:picker?.preview});
 }
 function draw() {
+  if (pressed!=null) { pending = true; return }
+  pending = false;
   if (picker?.active) return;
+  const restorePosition = rememberPosition();
   const {from:a,to:b} = s, can = !!a && !!b, same = can && dist(a,b) < 12;
   if (s.departure && s.departure <= Date.now()) { s.departure = null; persist() }
   const c = tripClock(s);
@@ -182,7 +246,11 @@ function draw() {
   header();
   $('intro').hidden = can;
   if (!can) intro();
-  const v = can && !same ? plan(d,s,a,b,pointKey(a),c) : {ok:[],none:[],far:[]};
+  const v = can && !same ? plan(d,s,a,b,pointKey(a),c,{trains,inspect,limit}) : {ok:[],none:[],far:[]};
+  for (const row of v.all || []) if (row.expired) {
+    trains.delete(row.key);
+    notice = row.board==null ? '原選車次已無法搭乘，尚無可確認的後班。' : '原選車次已無法搭乘，已改列目前可搭的班次。';
+  }
   coverageNotes=can&&!same?coverage(d,v,c):[];
   notices(c);
   const rows = orderRows(v.ok,s.order);
@@ -220,11 +288,12 @@ function draw() {
     }
     set('emptyActions',button+next);
   }
-  showRows(visible,c);
+  showRows(visible,c,v.ok);
   if (can && !same) limits(v.none,v.far,c);
   else { set('unavailable',''); $('extras').hidden = $('far').hidden = true }
   routeMap();
   if (scrollTop != null) { $('results').scrollTop = scrollTop; scrollTop = null }
+  else restorePosition?.();
 }
 
 function redraw() { persist(); draw(); feed.pump() }
@@ -241,6 +310,7 @@ function sheet(level) {
 const level = () => ['map','split','list'].indexOf(document.body.dataset.sheet);
 function changed() {
   exampleRevision++;
+  trains.clear(); inspect = '';
   selected = ''; only = ''; notice = ''; lastSoon = {};
   scrollTop = 0;
   sheet(1); redraw();
@@ -266,7 +336,10 @@ function openTrip(key,fromMap=false) {
   if (fromMap) sheet(1);
   draw();
   const block = findRow(key);
-  if (block && (fromMap || selected)) $('results').scrollTo({top:Math.max(0,block.offsetTop - 5)});
+  if (fromMap && block) {
+    $('results').scrollTo({top:Math.max(0,block.offsetTop - 5)});
+    block.querySelector('[data-open]')?.focus({preventScroll:true});
+  }
 }
 function filterStop(name) {
   only = only === name ? '' : name; selected = ''; s.show = 'all';
@@ -389,8 +462,24 @@ $('results').onclick = async e => {
   if (!button) return;
   const data = button.dataset, key = button.closest('[data-key]')?.dataset.key;
   const row = visible.find(o=>o.key===key);
+  if (row) { clicked = button; queueMicrotask(()=>{ clicked = null }) }
   if (data.open != null && row) return openTrip(key);
-  if (data.map != null && row) { sheet(0); map.fit(); return }
+  if (data.later!=null && row?.legs[0]?.k==='rail') {
+    selected = key;
+    inspect = inspect===key ? '' : key;
+    limit = 4; allOthers = false;
+    draw(); return;
+  }
+  if (row?.trains && key===inspect) {
+    if (data.more!=null) { limit = row.trains.length+5; draw(); return }
+    if (data.others!=null) { allOthers = !allOthers; draw(); return }
+    if (data.train && row.trains.some(x=>x.trainId===data.train && x.arr!=null)) {
+      trains.set(key,data.train);
+      notice = '';
+      draw(); return;
+    }
+  }
+  if (data.map != null && row) return viewMap();
   if (data.pin != null && row) {
     const removing = s.pin.includes(row.pinKey);
     s.pin = removing ? s.pin.filter(k => k !== row.pinKey) : [...s.pin.filter(k=>k!==row.kind+row.nm),row.pinKey];
@@ -409,7 +498,10 @@ $('results').onclick = async e => {
     s.priority[data.city] = was ? '' : data.priority; draw(); return;
   }
   if (data.auth != null) return askPass();
-  if (data.all != null) { s.show = 'all'; only = ''; changed(); return }
+  if (data.all != null) {
+    s.show = 'all'; only = ''; selected = ''; notice = ''; scrollTop = 0;
+    redraw(); return;
+  }
   if (data.settings != null) return showSettings();
   if (data.time != null) return timeDialog();
   if (data.dest != null) return begin('to');
@@ -442,7 +534,7 @@ grip.onkeydown = e => {
   if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); sheet(level() + (e.key === 'ArrowUp' ? 1 : -1)) }
   if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); sheet(e.key==='Home' ? 0 : 2) }
 };
-$('expandMap').onclick = () => { sheet(0); map.fit(); $('mapReturn').focus({preventScroll:true}) };
+$('expandMap').onclick = viewMap;
 $('mapb').onclick = () => sheet(level() === 2 ? 1 : 2);
 map = travelMap(d,{
   pick:p=>picker.active ? picker.mapPoint(p) : begin(s.from ? 'to' : 'from',p),

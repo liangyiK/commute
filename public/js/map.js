@@ -165,7 +165,7 @@ export function travelMap(d, { pick, open, filter, change, previewStop }) {
       if (!stops.has(key)) stops.set(key,{ name, at, trips:[] });
       stops.get(key).trips.push(row);
     }
-    const f = JSON.stringify([a && xy(a),b && xy(b),boardOnly,selected,editing,point && xy(point),preview?.bounds,routes.map(o=>o.key)]);
+    const f = JSON.stringify([a && xy(a),b && xy(b),boardOnly,selected,editing,point && xy(point),preview?.bounds,routes.map(o=>o.key).sort()]);
     if (frame !== f) {
       frame = f;
       map.closePopup();

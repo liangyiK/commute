@@ -85,7 +85,7 @@ h4 { font-size:.92rem }
 #sheet { grid-area:2/1; background:var(--page); display:flex; flex-direction:column }
 #grip,#mapb { display:none }
 .scroll { position:relative; overflow-y:auto; min-height:0; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--stroke) transparent }
-#results { flex:1; padding:0 18px max(20px,env(safe-area-inset-bottom)) }
+#results { overflow-anchor:none; flex:1; padding:0 18px max(20px,env(safe-area-inset-bottom)) }
 #intro { padding:24px 3px 0 }
 #introLive { margin-top:12px; min-height:44px; background:var(--tint); color:var(--action) }
 .railUpdate { display:block; font-size:.86rem; color:var(--action); font-weight:650; line-height:1.5; overflow-wrap:anywhere }
@@ -147,6 +147,24 @@ select { max-width:100%; padding:7px; font-size:.86rem; min-height:38px; border:
 .timing { gap:7px; flex-wrap:wrap; line-height:1.35 }
 .timing b { color:var(--action) }
 .stamp { font-weight:600 }
+.trainToggle,.trainMore { display:flex; justify-content:center; align-items:center; gap:6px; min-height:44px; width:100%; color:var(--action); font-size:.9rem; border-top:1px solid var(--stroke) }
+.trainToggle { background:var(--tint) }
+.trainToggle .i { width:17px; transform:rotate(90deg) }
+.trainToggle[aria-expanded=true] .i { transform:rotate(-90deg) }
+.trainPanel { margin:0 12px 12px; font-size:.86rem; overflow-wrap:anywhere }
+.trainPanel h4 { margin:12px 0 8px }
+.trainPanel ul { display:grid; gap:6px }
+.trainChoice { display:grid; align-items:center; grid-template-columns:1fr auto; gap:6px; text-align:left; width:100%; border:1px solid var(--stroke); border-radius:12px; padding:9px 11px; line-height:1.45; color:var(--ink); font-weight:500 }
+.trainChoice[aria-pressed=true] { border-color:var(--action); background:var(--tint) }
+.trainChoice b { font-size:.95rem }
+.trainChoice strong,.trainPanel [data-time] { color:var(--action) }
+.trainChoice:disabled strong { color:var(--muted) }
+.trainPanel small { display:block; font-size:.8rem }
+.trainPanel small:not(.warn) { color:var(--muted) }
+.trainPanel [data-time] { min-height:44px; padding-inline:6px }
+.trainMore { border:0 }
+.otherTrips li { border-top:1px solid var(--stroke); padding:7px 0 }
+.tripCard button:focus-visible { outline-offset:-3px }
 .details { margin:0 15px; border-top:1px solid var(--stroke); padding:13px 0; font-size:.91rem }
 .details>p { margin:0 0 12px }
 .timeline li { display:grid; grid-template-columns:58px 1fr; align-items:start; min-height:37px; line-height:1.45 }

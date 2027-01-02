@@ -52,11 +52,41 @@ function route(o) {
   if (!o.legs.length) return '<span class="line foot">' + icon('walk') + '全程步行</span>';
   return o.legs.map(l => '<span class="line" style="--line:' + color(l) + '">' + icon(l.k) + esc(legTitle(l)) + '</span>').join('<span class="arrow">›</span>');
 }
+function trainPanel(o,c,others,expanded) {
+  if (o.legs[0]?.k!=='rail') return '';
+  const toggle = '<button type="button" class="trainToggle" data-later aria-expanded="'+!!o.trains+'">'+
+    (o.trains ? '收合後續班次' : '趕不上？看後續班次')+icon('arrow')+'</button>';
+  if (!o.trains) return toggle;
+  const rows = o.trains.map(x=>{
+    const action = x.current ? '已選' : x.arr==null ? '待確認' : '改搭';
+    const time = when(x.t,c)+' 發 → '+(x.arr==null ? '轉乘待確認' : '約 '+when(x.arr,c)+' 到');
+    const info = x.src==='即時' ? 'TDX '+badge(x)+(x.issue==='failed'?' · 更新失敗':'') : c.scheduled ? '時刻表' :
+      (x.issue==='stale' ? '誤點資料已過期' : x.issue==='failed' ? '連線失敗' : '未取得誤點')+' · 依班表估算';
+    const note = esc(x.note)+(x.delay>0 ? '（原訂 '+when(x.scheduledAt,c)+'）' : '');
+    return '<li><button class="trainChoice" data-train="'+esc(x.trainId)+'" aria-pressed="'+x.current+'"'+(x.arr==null?' disabled':'')+'>'+
+      '<span><b>'+time+'</b><small'+(x.delay>0?' class="warn"':'')+'>'+note+'</small><small>'+esc(info)+'</small></span><strong>'+action+'</strong></button></li>';
+  }).join('');
+  const picked = o.trains.find(x=>x.current);
+  const more = o.moreTrains ? '<button class="trainMore" data-more>再看 '+Math.min(5,o.moreTrains)+' 班</button>' : '';
+  const last = !more && !o.trains.some(x=>x.t>o.board) ?
+    '<p class="muted">'+(picked ? '本營運日查無更晚的班次。' : '目前查無可搭班次。')+'<button data-time>更改時間</button></p>' : '';
+  const alt = others.filter(r=>r.arr!=null && r.key!==o.key && (!picked || r.legs[0]?.k!=='rail' || r.board>picked.t));
+  const alternatives = alt.slice(0,expanded ? alt.length : 2).map(r=>{
+    const legs = r.legs.map(legTitle).join(' → ') || '全程步行';
+    const first = r.legs.length ? esc(boarding(r))+' '+when(r.board,c)+' 發 · ' : '';
+    return '<li><b>'+esc(legs)+'</b> · 約 '+when(r.arr,c)+' 到<small>'+first+'步行約 '+minutesOnFoot(r)+' 分 · 轉乘 '+transfers(r)+' 次</small></li>';
+  }).join('');
+  return toggle+'<section class="trainPanel"><h4>'+esc(boarding(o))+'發車 → 預計抵達終點</h4>'+
+    '<ul>'+rows+'</ul>'+more+last+
+    (alt.length ? '<h4>同一起點的其他走法</h4><ul class="otherTrips">'+alternatives+'</ul>'+
+      (alt.length>2 ? '<button class="trainMore" data-others aria-expanded="'+expanded+'">'+(expanded?'收合其他走法':'看全部 '+alt.length+' 種其他走法')+'</button>' : '') : '')+
+    '</section>';
+}
 function details(o,c,s,d) {
   const legs = o.legs;
   const btn = '<button class="sec" data-map>' + icon('map') + '在地圖上看</button>';
   if (!legs.length) return '<div class="details"><p>步行約 ' + o.w + ' 分鐘，依兩點直線距離估算。虛線僅示意方向，請依現場道路通行。</p>' + btn + '</div>';
-  const info = o.times.map(t => {
+  const info = legs[0].k==='rail' ? '' : o.times.map(t => {
     const note = t.note && t.note !== t.src ? esc(t.note) + ' · ' : '';
     const arrival = !t.catchable ? '<em>可能趕不上</em>' : Number.isFinite(t.arr) ? '約 ' + when(t.arr,c) + ' 到' : t.t === o.board ? '行程採用' : '';
     return '<li><b>' + when(t.t,c) + '</b><span>' + note + esc(badge(t,legs[0])) + '</span><span>' + arrival + '</span></li>';
@@ -83,22 +113,24 @@ function details(o,c,s,d) {
     add(o.arr, '<b>預計抵達' + esc(s.to?.n || '終點') + '</b>','#006d61');
     timeline = '<ol class="timeline">' + steps.join('') + '</ol>';
   } else {
-    timeline = '<p class="warn">' + (o.state === 'missed' ? '依步行和緩衝時間，這班可能趕不上。尚無下一班時間。' : '後續轉乘班次待確認，暫不估算抵達時間。') + '</p>';
+    timeline = '<p class="warn">' + (o.trains && !o.trains.length ? '目前沒有能確認的後續車次，可改查其他時間或走法。' : o.state === 'missed' ? '依步行和緩衝時間，這班可能趕不上。尚無下一班時間。' : '後續轉乘班次待確認，暫不估算抵達時間。') + '</p>';
   }
   return '<div class="details">' + timeline + origin(legs,d) + (info ? '<h4>上車站接下來的班次</h4><ul class="departures">' + info + '</ul>' : '') +
     '<div class="adjust"><span>步行到站</span><div><button data-walk="-1" aria-label="減少步行時間">−</button><output>' + o.w + ' 分</output><button data-walk="1" aria-label="增加步行時間">+</button></div></div>' +
     '<div class="actions"><button class="sec" data-pin aria-pressed="' + o.pinned + '">' + icon('star') + (o.pinned ? '取消常搭' : '設成常搭') + '</button>' + btn + '</div></div>';
 }
-export function card(o,c,open,s,d) {
+export function card(o,c,open,s,d,others=[],expanded=false) {
   const walk = !o.legs.length, next = o.times[0];
   const arrival = Number.isFinite(o.arr) ? '<strong>' + (o.arr - c.now) + '<small> 分</small></strong><b>約 ' + when(o.arr,c) + ' 到</b>' : '<b class="warn">抵達待確認</b>';
   const via = transfers(o) ? '轉 ' + transfers(o) + ' 次 · ' + esc(o.legs.slice(1).map(l => l.x).join('、')) : '直達';
   const amount = walk ? '免候車 · 距離估算' : via + ' · 步行估算 ' + minutesOnFoot(o) + ' 分（末段 ' + o.e + ' 分）';
   const info = o.legs.find(problem);
   // 首班若趕不上，這裡只呈現算入行程的那一班臺鐵。
-  const updates = o.legs.filter(l=>l.k==='rail' && l.src==='即時' && Number.isFinite(l.delay))
-    .map(l=>'<span class="railUpdate'+(l.delay>0?' delayed':'')+'">可搭 '+when(l.at,c)+' · '+esc(l.note)+'</span>').join('');
-  const issue = info ? '<span class="warn">' + esc((o.legs.length > 1 ? info.nm+' · ' : '') + report(info)) + '</span>' : '';
+  const updates = o.legs.filter(l=>l.k==='rail' && l.note && (l.src==='時刻表' || l.src==='即時' && Number.isFinite(l.delay)))
+    .map(l=>'<span class="railUpdate'+(l.delay>0?' delayed':'')+'">'+(o.picked && o.legs[0]===l ? '已選 ' : '可搭 ')+when(l.at,c)+' · '+esc(l.note)+'</span>').join('');
+  const noDelay = !c.scheduled && o.legs[0]?.k==='rail' && o.legs[0].src==='時刻表';
+  const issue = info ? '<span class="warn">' + esc((o.legs.length > 1 ? info.nm+' · ' : '') + report(info)) + '</span>'
+    : noDelay ? '<span class="muted">尚無本班誤點資訊，依班表估算</span>' : '';
   const live = next ? badge(next,o.legs[0]) : o.legs[0]?.src ? badge(o.legs[0]) : '待確認';
   let eta = '';
   if (!walk) {
@@ -112,7 +144,7 @@ export function card(o,c,open,s,d) {
     '<button class="cardHead" aria-expanded="' + open + '" data-open>' +
     '<span class="headline">' + arrival + (o.pinned ? icon('star') : '') + icon('arrow') + '</span>' +
     '<span class="routes">' + route(o) + '</span><span class="via">' + amount + '</span>' + eta + updates + issue +
-    '</button>' + (open ? details(o,c,s,d) : '') + '</li>';
+    '</button>' + trainPanel(o,c,others,expanded) + (open ? details(o,c,s,d) : '') + '</li>';
 }
 
 const names = { zero:'倒數全為零', closed:'已收班或今日停駛', skipped:'不停靠本站', failed:'查詢失敗', stale:'資料已過期', unchecked:'尚未查詢', missing:'資料不足', 'no-direct':'沒有直達班次' };

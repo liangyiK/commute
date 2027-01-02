@@ -168,3 +168,32 @@ test('首頁直接開啟到站與誤點，確認前不查詢受保護資料',asy
   assert.equal(e.dk.open,true);
   assert.equal(paths.some(p=>p.startsWith('api/')),false);
 });
+
+test('臺鐵面板改搭、展開、收合和地圖返回都保留車次，重查才清除',async t=>{
+  const {e,click,paths,get}=await screen(t);
+  await click({try:'1'});
+  const date=[JSON.parse(file('data/tra.json')).from,'2027-01-04'].sort().at(-1);
+  e.when.onclick();e.departure.value=date+'T08:00';e.timeForm.onsubmit({preventDefault(){}});
+  const decode=s=>s.replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(+n));
+  const rail=()=>e.list.innerHTML.split('<li class="tripCard').find(x=>x.includes('data-later') && x.includes('直達'));
+  const key=decode(rail().match(/data-key="([^"]+)"/)[1]);
+  await click({later:''},key);
+  const rows=()=>[...rail().matchAll(/data-train="([^"]+)" aria-pressed="(true|false)"/g)];
+  const first=rows();
+  assert.equal(first.length,4);
+  assert.equal(first[0][2],'true');
+  const departure=get().departure;
+  await click({train:decode(first[1][1])},key);
+  assert.equal(rows()[1][2],'true');
+  assert.equal(get().departure,departure);
+  await click({more:''},key);assert.ok(rows().length>first.length);
+  await click({map:''},key);e.mapReturn.onclick();
+  assert.equal(rows()[1][2],'true');
+  await click({later:''},key);assert.equal(rows().length,0);
+  await click({later:''},key);assert.equal(rows()[1][2],'true');
+  e.again.onclick();await click({try:'1'});
+  e.when.onclick();e.departure.value=date+'T08:00';e.timeForm.onsubmit({preventDefault(){}});
+  await click({later:''},key);
+  assert.equal(rows()[0][2],'true');
+  assert.equal(paths.some(p=>p.startsWith('api/')),false);
+});
